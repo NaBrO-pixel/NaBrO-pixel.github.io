@@ -60,7 +60,8 @@ paid services.
 - Top bar (File / View / Settings / Help), a collapsible bodies list with search, a properties panel, a statistics
   panel, and a bottom toolbar with PLAY / PAUSE / STEP / RESET / CLEAR, speed (0.1×–10× or custom), elapsed time, Δt and body count.
 - Responsive layout for phones, tablets and Chromebooks, with a reduced-quality option for weaker devices. On phones,
-  selecting a body shows a small bar with **Go to / Edit / Details**, so its properties can be edited without opening the panels first.
+  selecting a body shows a small bar with **Go to / Edit / Details**, so its properties can be edited without opening the panels first. After Apply or Cancel the panel closes and you are back at the
+  view; every panel on a phone also has a **Close** button at the top that stays visible while scrolling.
 - Keyboard: `Space` play/pause, `.` step, `R` reset, `N` new body, `F` focus, `1`–`9` go to body, `[` `]` previous/next body,
   `+` `-` zoom, `Delete` delete, `Esc` cancel.
 

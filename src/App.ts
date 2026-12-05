@@ -137,7 +137,16 @@ export class App {
         this.select(null);
         if (this.isMobile()) document.body.classList.add('right-collapsed');
       },
+      // On phones the drawer covers the view: after Apply/Cancel go back to the simulation
+      // (the selection bar stays, so Edit/Details are one tap away).
+      editDone: () => {
+        if (this.isMobile()) document.body.classList.add('right-collapsed');
+      },
     });
+    for (const side of ['left', 'right'] as const) {
+      const close = h('button', { class: 'drawer-close', type: 'button', 'aria-label': `Close ${side === 'left' ? 'bodies' : 'properties'} panel`, onclick: () => document.body.classList.add(`${side}-collapsed`) }, '✕  Close');
+      $(`${side}-panel`).prepend(close);
+    }
     this.creation = new CreationPanel($('creation-panel'), {
       create: (def) => this.createBody(def),
       cancel: () => undefined,

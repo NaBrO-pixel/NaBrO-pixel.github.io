@@ -15,6 +15,8 @@ export interface PropertiesCallbacks {
   toggleTrail(id: string): void;
   clearTrail(id: string): void;
   close(): void;
+  /** Called when the user finishes the edit form (Apply succeeded or Cancel pressed). */
+  editDone?(applied: boolean): void;
 }
 
 export interface PropertiesContext {
@@ -52,6 +54,7 @@ export class PropertiesPanel {
     if (!this.body || this.editing) return;
     this.cb.beginEdit(this.body.id);
     this.renderEdit();
+    this.scrollTop();
   }
 
   /** Leaves edit mode without applying changes. */
@@ -61,6 +64,11 @@ export class PropertiesPanel {
     this.editing = false;
     this.body = null;
     this.show(b, this.ctx);
+  }
+
+  private scrollTop(): void {
+    const sc = this.root.closest('.side-content') ?? this.root;
+    sc.scrollTop = 0;
   }
 
   get selectedId(): string | null {
@@ -263,12 +271,16 @@ export class PropertiesPanel {
       this.editing = false;
       this.body = null; // force re-render
       this.show(b, this.ctx);
+      this.scrollTop();
+      this.cb.editDone?.(true);
       return '';
     };
     const cancel = () => {
       this.editing = false;
       this.body = null;
       this.show(b, this.ctx);
+      this.scrollTop();
+      this.cb.editDone?.(false);
     };
     const form = h(
       'form',
