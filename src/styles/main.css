@@ -204,9 +204,20 @@ body.right-collapsed .stats-panel { right: calc(var(--gap) + 16px); }
 .su { color: var(--text-faint); font-size: 11px; }
 
 /* ---------------------------------------------------------------- camera buttons & HUD */
-.camera-buttons { position: fixed; top: calc(var(--topbar-h) + var(--gap)); left: 50%; transform: translateX(-50%); display: flex; gap: 2px; padding: 3px; background: var(--panel); border: 1px solid var(--panel-border); border-radius: 9px; z-index: 15; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.nav-stack { position: fixed; top: calc(var(--topbar-h) + var(--gap)); left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 4px; z-index: 15; max-width: calc(100vw - 12px); }
+.camera-buttons { display: flex; align-items: center; gap: 2px; padding: 3px; background: var(--panel); border: 1px solid var(--panel-border); border-radius: 9px; z-index: 15; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
 .cam-btn { border: 0; background: none; padding: 6px 10px; border-radius: 6px; color: var(--text-dim); cursor: pointer; font-size: 12px; }
 .cam-btn:hover { background: rgba(255,255,255,0.07); color: var(--text); }
+.cam-btn:disabled { opacity: 0.4; cursor: default; }
+.cam-sep { width: 1px; align-self: stretch; margin: 3px 2px; background: var(--panel-border); }
+.body-nav { display: flex; align-items: center; gap: 2px; padding: 3px; background: var(--panel); border: 1px solid var(--panel-border); border-radius: 9px; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.nav-select { background: rgba(255,255,255,0.04); color: var(--text); border: 1px solid var(--panel-border); border-radius: 6px; padding: 5px 6px; font: inherit; font-size: 12px; min-width: 150px; max-width: 220px; }
+.nav-select option { background: #0c1220; }
+.selection-bar { position: fixed; top: calc(var(--topbar-h) + var(--gap) + 84px); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 5px 6px 5px 10px; background: var(--panel); border: 1px solid var(--panel-border); border-radius: 10px; z-index: 16; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); max-width: calc(100vw - 12px); box-shadow: 0 8px 30px rgba(0,0,0,0.45); }
+.selection-bar[hidden] { display: none; }
+.sel-name { font-weight: 600; max-width: 30vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.range-row { display: flex; align-items: center; gap: 10px; }
+input.range { width: 100%; accent-color: var(--accent); }
 .cam-btn.active { color: var(--accent); background: var(--accent-soft); }
 .gizmo-anchor { position: fixed; width: 92px; height: 92px; left: calc(var(--left-w) + var(--gap) * 2 + 10px); bottom: calc(var(--toolbar-h) + var(--gap)); pointer-events: none; z-index: 5; }
 body.left-collapsed .gizmo-anchor { left: calc(var(--gap) + 18px); }
@@ -272,7 +283,7 @@ body.left-collapsed .hud { left: calc(var(--gap) + 118px); }
 .slot-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .slot-list li { display: flex; align-items: center; gap: 8px; padding: 8px; border: 1px solid var(--panel-border); border-radius: 8px; }
 .slot-list li > div { flex: 1; min-width: 0; }
-.toast-root { position: fixed; top: calc(var(--topbar-h) + 52px); left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; z-index: 90; width: min(520px, 92vw); pointer-events: none; }
+.toast-root { position: fixed; bottom: calc(var(--toolbar-h) + var(--gap) + 110px); flex-direction: column-reverse; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; z-index: 90; width: min(520px, 92vw); pointer-events: none; }
 .toast { pointer-events: auto; display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 8px; background: var(--panel-solid); border: 1px solid var(--panel-border); box-shadow: 0 8px 30px rgba(0,0,0,0.45); animation: slide 0.2s ease; line-height: 1.4; }
 .toast span { flex: 1; }
 .toast-success { border-left: 3px solid var(--success); }
@@ -310,8 +321,14 @@ body.left-collapsed .hud { left: calc(var(--gap) + 118px); }
   .tb-speed .tb-sub { display: none; }
   .creation-panel, body.left-collapsed .creation-panel { left: var(--gap); right: var(--gap); width: auto; z-index: 27; }
   .stats-panel, body.right-collapsed .stats-panel { left: var(--gap); right: var(--gap); width: auto; max-height: 50%; z-index: 27; }
-  .camera-buttons { top: calc(var(--topbar-h) + 6px); }
+  .nav-stack { top: calc(var(--topbar-h) + 6px); }
   .cam-btn { padding: 6px 7px; font-size: 11.5px; }
+  .camera-buttons .cam-btn { min-height: 34px; }
+  .body-nav .cam-btn { min-width: 40px; min-height: 36px; font-size: 14px; }
+  .nav-select { min-width: 0; width: min(52vw, 220px); font-size: 14px; padding: 7px 6px; }
+  .selection-bar { top: calc(var(--topbar-h) + 6px + 90px); gap: 5px; padding: 5px; }
+  .selection-bar .btn-small { padding: 8px 9px; }
+  .sel-name { max-width: 22vw; }
   .gizmo-anchor, body.left-collapsed .gizmo-anchor { left: 6px; width: 72px; height: 72px; }
   .hud, body.left-collapsed .hud { left: 82px; max-width: 70vw; }
   .action-bar { grid-template-columns: repeat(3, 1fr); }

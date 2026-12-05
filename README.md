@@ -40,6 +40,10 @@ paid services.
   corner orientation gizmo. The grid and axes can be toggled separately.
 - OrbitControls camera with full rotation, pan and zoom on mouse and touch. Double-click or double-tap a body
   to focus on it and follow it. Reset, Top, Front and Side views, plus a perspective/orthographic toggle.
+- **Go to body**: a ◀ / list / ▶ navigator under the camera buttons ("1. Sun", "2. Earth", …) focuses and follows the chosen
+  body, so zooming then centres on it. Keys `1`–`9` go to body N, `[` / `]` go to the previous / next body.
+- **Zoom**: − / + buttons (and `-` / `+` keys) zoom smoothly by a fixed step. Wheel/pinch sensitivity is adjustable under
+  Settings → Camera; on touch screens it defaults to a gentler 0.45 (a pinch that doubles the finger gap zooms about 1.4×).
 - Per-body 3D trajectories in ring buffers. You can hide them per body, clear them, and set the maximum length.
 - Velocity, acceleration and gravitational-force arrows. Directions are the true directions and lengths are
   proportional to the magnitudes; the display scale is shown in a legend. Object labels can be toggled.
@@ -55,8 +59,10 @@ paid services.
 **Interface**
 - Top bar (File / View / Settings / Help), a collapsible bodies list with search, a properties panel, a statistics
   panel, and a bottom toolbar with PLAY / PAUSE / STEP / RESET / CLEAR, speed (0.1×–10× or custom), elapsed time, Δt and body count.
-- Responsive layout for phones, tablets and Chromebooks, with a reduced-quality option for weaker devices.
-- Keyboard: `Space` play/pause, `.` step, `R` reset, `N` new body, `F` focus, `Delete` delete, `Esc` cancel.
+- Responsive layout for phones, tablets and Chromebooks, with a reduced-quality option for weaker devices. On phones,
+  selecting a body shows a small bar with **Go to / Edit / Details**, so its properties can be edited without opening the panels first.
+- Keyboard: `Space` play/pause, `.` step, `R` reset, `N` new body, `F` focus, `1`–`9` go to body, `[` `]` previous/next body,
+  `+` `-` zoom, `Delete` delete, `Esc` cancel.
 
 ## Running locally
 
@@ -104,6 +110,7 @@ Manual checks in the browser:
 4. **Conservation**: View → Statistics panel. ΔE/|E₀| and |Δp|/Σm|v| stay tiny while running.
 5. **Collisions**: Settings → Collision mode, then send two bodies at each other.
 6. **Mobile**: open the site on Android Chrome. Drag with one finger to rotate, pinch or two-finger drag to zoom and pan, double-tap a body to focus.
+   Use the "Go to body" list to jump to body 1, 2, …, and the selection bar's **Edit** to change a body's properties.
 
 ## Deploying to GitHub Pages
 

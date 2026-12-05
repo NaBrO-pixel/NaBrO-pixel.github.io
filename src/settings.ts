@@ -32,7 +32,12 @@ export interface Settings {
   forceScale: number; // m per N
   lowQuality: boolean;
   showStats: boolean;
+  /** Multiplier for mouse-wheel and pinch zoom speed (lower = gentler). */
+  zoomSensitivity: number;
 }
+
+/** Touch screens get gentler zoom by default. */
+const COARSE_POINTER = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
 
 export const DEFAULT_SETTINGS: Settings = {
   timestep: 600,
@@ -57,6 +62,7 @@ export const DEFAULT_SETTINGS: Settings = {
   forceScale: 1e-14,
   lowQuality: false,
   showStats: false,
+  zoomSensitivity: COARSE_POINTER ? 0.45 : 0.8,
 };
 
 export const SPEED_PRESETS = [0.1, 0.5, 1, 2, 5, 10];

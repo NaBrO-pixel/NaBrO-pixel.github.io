@@ -53,6 +53,11 @@ export class App {
   private hud: { grid: HTMLElement; legend: HTMLElement; follow: HTMLElement; mode: HTMLElement };
   private emptyHint: HTMLElement;
   private projBtn: HTMLButtonElement;
+  private navSelect!: HTMLSelectElement;
+  private navPrev!: HTMLButtonElement;
+  private navNext!: HTMLButtonElement;
+  private navSig = '';
+  private selBar!: { root: HTMLElement; dot: HTMLElement; name: HTMLElement };
 
   constructor() {
     this.scene = new SceneManager($('viewport'), $('gizmo-anchor'));
@@ -128,7 +133,10 @@ export class App {
       remove: (id) => void this.deleteBody(id),
       toggleTrail: (id) => this.toggleTrail(id),
       clearTrail: (id) => this.trails.clear(id),
-      close: () => this.select(null),
+      close: () => {
+        this.select(null);
+        if (this.isMobile()) document.body.classList.add('right-collapsed');
+      },
     });
     this.creation = new CreationPanel($('creation-panel'), {
       create: (def) => this.createBody(def),
@@ -178,7 +186,12 @@ export class App {
       cb('Front', 'Front view (look along +Y onto the XZ plane)', () => this.setView('front')),
       cb('Side', 'Side view (look along −X onto the YZ plane)', () => this.setView('side')),
       this.projBtn,
+      h('span', { class: 'cam-sep', 'aria-hidden': 'true' }),
+      cb('−', 'Zoom out', () => this.scene.camera.zoomBy(1.6)),
+      cb('+', 'Zoom in', () => this.scene.camera.zoomBy(1 / 1.6)),
     );
+    this.buildBodyNav();
+    this.buildSelectionBar();
 
     this.hud = { grid: $('hud-grid'), legend: $('hud-legend'), follow: $('hud-follow'), mode: $('hud-mode') };
     this.emptyHint = $('empty-hint');
@@ -322,6 +335,84 @@ export class App {
     this.changed = true;
   }
 
+  // ---------------------------------------------------------------- go-to navigation
+
+  private isMobile(): boolean {
+    return window.matchMedia('(max-width: 820px)').matches;
+  }
+
+  private buildBodyNav(): void {
+    const nav = $('body-nav');
+    this.navPrev = h('button', { class: 'cam-btn', type: 'button', title: 'Go to previous body ([)', 'aria-label': 'Go to previous body', onclick: () => this.goToAdjacent(-1) }, '◀');
+    this.navNext = h('button', { class: 'cam-btn', type: 'button', title: 'Go to next body (])', 'aria-label': 'Go to next body', onclick: () => this.goToAdjacent(1) }, '▶');
+    this.navSelect = h('select', { class: 'nav-select', 'aria-label': 'Go to body', title: 'Go to a body (keys 1–9)' });
+    this.navSelect.addEventListener('change', () => {
+      const id = this.navSelect.value;
+      if (id) this.focusBody(id);
+    });
+    nav.append(this.navPrev, this.navSelect, this.navNext);
+    this.refreshBodyNav();
+  }
+
+  private refreshBodyNav(): void {
+    const bodies = this.sim.bodies;
+    const sig = `${this.selectedId}|${bodies.map((b) => `${b.id}:${b.name}`).join(',')}`;
+    if (sig === this.navSig) return;
+    this.navSig = sig;
+    const opts: HTMLOptionElement[] = [h('option', { value: '' }, bodies.length ? 'Go to body…' : 'No bodies yet')];
+    bodies.forEach((b, i) => opts.push(h('option', { value: b.id }, `${i + 1}. ${b.name}`)));
+    this.navSelect.replaceChildren(...opts);
+    this.navSelect.value = this.selectedId && bodies.some((b) => b.id === this.selectedId) ? this.selectedId : '';
+    const none = bodies.length === 0;
+    this.navSelect.disabled = none;
+    this.navPrev.disabled = none;
+    this.navNext.disabled = none;
+  }
+
+  /** Focuses the previous/next body in list order (wraps around). */
+  private goToAdjacent(dir: 1 | -1): void {
+    const bodies = this.sim.bodies;
+    if (bodies.length === 0) return;
+    const i = this.selectedId ? bodies.findIndex((b) => b.id === this.selectedId) : -1;
+    const next = i < 0 ? (dir > 0 ? 0 : bodies.length - 1) : (i + dir + bodies.length) % bodies.length;
+    this.focusBody(bodies[next].id);
+  }
+
+  private buildSelectionBar(): void {
+    const root = $('selection-bar');
+    const dot = h('span', { class: 'color-dot' });
+    const name = h('span', { class: 'sel-name' });
+    const btn = (label: string, title: string, on: () => void, cls = '') => h('button', { class: `btn btn-small ${cls}`, type: 'button', title, onclick: on }, label);
+    root.append(
+      dot,
+      name,
+      btn('Go to', 'Focus and follow this body', () => this.selectedId && this.focusBody(this.selectedId)),
+      btn('Edit', 'Edit this body’s properties', () => this.openProperties(true), 'btn-primary'),
+      btn('Details', 'Show all properties', () => this.openProperties(false)),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Deselect', title: 'Deselect', onclick: () => this.select(null) }, '✕'),
+    );
+    this.selBar = { root, dot, name };
+  }
+
+  /** Opens the properties panel for the selected body, optionally straight into the edit form. */
+  private openProperties(edit: boolean): void {
+    if (!this.selectedId) return;
+    document.body.classList.remove('right-collapsed');
+    if (this.isMobile()) document.body.classList.add('left-collapsed');
+    this.refreshPanels(true);
+    if (edit) this.props.startEdit();
+  }
+
+  private updateSelectionBar(): void {
+    const b = this.selectedId ? this.sim.getBody(this.selectedId) : undefined;
+    const show = !!b && document.body.classList.contains('right-collapsed') && !this.creation.isOpen;
+    this.selBar.root.hidden = !show;
+    if (b && show) {
+      this.selBar.dot.style.background = b.color;
+      setText(this.selBar.name, b.name);
+    }
+  }
+
   // ---------------------------------------------------------------- camera
 
   private frameAll(animate: boolean): void {
@@ -440,6 +531,11 @@ export class App {
       if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')) return;
       if (document.querySelector('.dialog-backdrop')) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (/^[1-9]$/.test(e.key)) {
+        const b = this.sim.bodies[Number(e.key) - 1];
+        if (b) this.focusBody(b.id);
+        return;
+      }
       switch (e.key) {
         case ' ':
           e.preventDefault();
@@ -465,6 +561,20 @@ export class App {
         case 'Backspace':
           if (this.selectedId) void this.deleteBody(this.selectedId);
           break;
+        case '[':
+          this.goToAdjacent(-1);
+          break;
+        case ']':
+          this.goToAdjacent(1);
+          break;
+        case '+':
+        case '=':
+          this.scene.camera.zoomBy(1 / 1.6);
+          break;
+        case '-':
+        case '_':
+          this.scene.camera.zoomBy(1.6);
+          break;
         case 'Escape':
           if (this.creation.picking) this.creation.stopPicking();
           else if (this.creation.isOpen) this.creation.close(true);
@@ -489,6 +599,7 @@ export class App {
       this.scene.setLowQuality(s.lowQuality);
       this.bodyRenderer.setLowQuality(s.lowQuality);
     }
+    this.scene.camera.setZoomSensitivity(s.zoomSensitivity);
     this.scene.setGridVisible(s.showGrid);
     this.scene.setAxesVisible(s.showAxes);
     $('stats-panel').hidden = !s.showStats;
@@ -746,8 +857,10 @@ export class App {
         stepCount: sim.stepCount,
       });
       this.refreshPanels();
+      this.refreshBodyNav();
       this.updateHud();
       this.emptyHint.hidden = sim.bodies.length > 0 || this.creation.isOpen;
+      this.updateSelectionBar();
       document.body.classList.toggle('sim-running', sim.running);
     }
     if (s.showStats) {

@@ -33,6 +33,8 @@ export class CameraController {
   private aspect = 1;
   private anim: CameraAnim | null = null;
   private followPos: THREE.Vector3 | null = null;
+  /** Remaining logarithmic zoom to apply smoothly (from the zoom buttons). */
+  private pendingZoomLog = 0;
   /** Called when the user starts interacting (used to cancel animations). */
   onUserInteract: (() => void) | null = null;
 
@@ -178,6 +180,17 @@ export class CameraController {
     };
   }
 
+  /** Sets wheel/pinch zoom sensitivity (OrbitControls zoomSpeed). */
+  setZoomSensitivity(s: number): void {
+    this.controls.zoomSpeed = s;
+  }
+
+  /** Smoothly zooms by a factor (< 1 moves closer, > 1 moves away) toward the orbit target. */
+  zoomBy(factor: number): void {
+    this.anim = null;
+    this.pendingZoomLog += Math.log(factor);
+  }
+
   get animating(): boolean {
     return this.anim !== null;
   }
@@ -213,6 +226,18 @@ export class CameraController {
       this.place(target, dir, dist);
       this.camera.lookAt(target);
       if (a.t >= 1) this.anim = null;
+    }
+    if (this.pendingZoomLog !== 0) {
+      const step = Math.abs(this.pendingZoomLog) < 1e-4 ? this.pendingZoomLog : this.pendingZoomLog * Math.min(1, dt * 12);
+      this.pendingZoomLog -= step;
+      const f = Math.exp(step);
+      if (this.isOrtho) {
+        this.orthographic.zoom = Math.min(1e18, Math.max(1e-18, this.orthographic.zoom / f));
+        this.orthographic.updateProjectionMatrix();
+      } else {
+        const off = this.perspective.position.clone().sub(this.controls.target).multiplyScalar(f);
+        this.perspective.position.copy(this.controls.target).add(off);
+      }
     }
     this.controls.update(dt);
     // keep both cameras in sync so switching projection is seamless

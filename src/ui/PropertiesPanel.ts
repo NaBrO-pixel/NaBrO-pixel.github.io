@@ -47,6 +47,13 @@ export class PropertiesPanel {
     return this.editing;
   }
 
+  /** Opens the editing form for the shown body (pauses the simulation via beginEdit). */
+  startEdit(): void {
+    if (!this.body || this.editing) return;
+    this.cb.beginEdit(this.body.id);
+    this.renderEdit();
+  }
+
   /** Leaves edit mode without applying changes. */
   cancelEdit(): void {
     if (!this.editing || !this.body) return;

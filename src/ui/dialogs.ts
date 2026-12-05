@@ -31,6 +31,9 @@ export async function openSettingsDialog(current: Settings): Promise<Settings | 
   const vacc = numberField('Fixed: acceleration', 'm of arrow per m/s²', current.accelerationScale, { positive: true });
   const vforce = numberField('Fixed: force', 'm of arrow per N', current.forceScale, { positive: true });
   const low = h('input', { type: 'checkbox', checked: current.lowQuality });
+  const zoomOut = h('output', { class: 'mono' }, current.zoomSensitivity.toFixed(2));
+  const zoomSens = h('input', { type: 'range', min: '0.05', max: '2', step: '0.05', value: String(current.zoomSensitivity), 'aria-label': 'Zoom sensitivity', class: 'range' });
+  zoomSens.addEventListener('input', () => (zoomOut.textContent = Number(zoomSens.value).toFixed(2)));
   const error = h('div', { class: 'form-error', role: 'alert' });
 
   let result: Settings | null = null;
@@ -44,6 +47,9 @@ export async function openSettingsDialog(current: Settings): Promise<Settings | 
     h('h4', {}, 'Time'),
     h('div', { class: 'row-2' }, h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Simulated time per real second at 1×'), rateSel), rateCustom.el),
     h('p', { class: 'hint' }, 'The speed buttons multiply this rate. Speed never changes Δt, G or any physical property.'),
+    h('h4', {}, 'Camera'),
+    h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Zoom sensitivity (mouse wheel and pinch)', zoomOut), zoomSens),
+    h('p', { class: 'hint' }, 'Lower values zoom more gently. The − / + buttons always zoom in small, even steps.'),
     h('h4', {}, 'Display'),
     h('div', { class: 'row-2' }, trail.el, minPx.el),
     h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Vector arrow scaling'), vmode),
@@ -76,6 +82,7 @@ export async function openSettingsDialog(current: Settings): Promise<Settings | 
           accelerationScale: vacc.value(),
           forceScale: vforce.value(),
           lowQuality: low.checked,
+          zoomSensitivity: Number(zoomSens.value),
         };
         const errs: string[] = [];
         if (!(s.timestep > 0)) errs.push('Timestep must be positive.');

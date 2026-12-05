@@ -114,6 +114,7 @@ function settingsOf(v: unknown): Settings {
   if (!(s.trailMaxPoints >= 10 && s.trailMaxPoints <= 100000)) fail('settings.trailMaxPoints', 'must be between 10 and 100000');
   s.trailMaxPoints = Math.round(s.trailMaxPoints);
   if (!(s.minBodyPixels >= 0 && s.minBodyPixels <= 100)) fail('settings.minBodyPixels', 'must be between 0 and 100');
+  if (!(s.zoomSensitivity >= 0.05 && s.zoomSensitivity <= 3)) fail('settings.zoomSensitivity', 'must be between 0.05 and 3');
   for (const k of ['vectorAutoScale', 'velocityScale', 'accelerationScale', 'forceScale'] as const)
     if (!(s[k] > 0)) fail(`settings.${k}`, 'must be positive');
   return s;
