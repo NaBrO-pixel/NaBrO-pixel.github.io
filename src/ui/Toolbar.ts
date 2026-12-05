@@ -4,6 +4,7 @@ import { formatDuration, formatNumber, formatRate } from './format';
 import { parseNumber } from '../objects/BodyFactory';
 
 export interface ToolbarCallbacks {
+  create(): void;
   play(): void;
   pause(): void;
   step(): void;
@@ -45,6 +46,8 @@ export class Toolbar {
     const stepBtn = btn('', 'STEP', 'step', () => cb.step(), 'Advance exactly one timestep (.)');
     const resetBtn = btn('', 'RESET', 'reset', () => cb.reset(), 'Restore initial conditions (R)');
     const clearBtn = btn('tb-danger', 'CLEAR', 'clear', () => cb.clear(), 'Remove all bodies');
+    const createBtn = btn('tb-create', 'BODY', 'plus', () => cb.create(), 'Create a new celestial body (N)');
+    createBtn.dataset.create = '';
 
     this.speedSelect = h('select', { class: 'tb-select', 'aria-label': 'Simulation speed', title: 'Simulation speed multiplier' });
     for (const s of SPEED_PRESETS) this.speedSelect.append(h('option', { value: String(s) }, `${s}×`));
@@ -84,7 +87,7 @@ export class Toolbar {
 
     const stat = (label: string, ...els: HTMLElement[]) => h('div', { class: 'tb-stat' }, h('span', { class: 'tb-stat-label' }, label), ...els);
     root.append(
-      h('div', { class: 'tb-group tb-controls' }, this.playBtn, this.pauseBtn, stepBtn, resetBtn, clearBtn),
+      h('div', { class: 'tb-group tb-controls' }, createBtn, this.playBtn, this.pauseBtn, stepBtn, resetBtn, clearBtn),
       h('div', { class: 'tb-group tb-speed' }, h('label', { class: 'tb-stat-label' }, 'Speed'), this.speedSelect, this.customInput, this.rateEl),
       h(
         'div',

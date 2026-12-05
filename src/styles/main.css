@@ -238,6 +238,9 @@ body.left-collapsed .hud { left: calc(var(--gap) + 118px); }
 .tb-btn:disabled { opacity: 0.4; cursor: default; }
 .tb-play:not(:disabled) { background: rgba(74,222,128,0.12); border-color: rgba(74,222,128,0.45); color: #8ff0b0; }
 .tb-pause:not(:disabled) { background: rgba(251,191,36,0.12); border-color: rgba(251,191,36,0.45); color: #fcd57a; }
+.tb-create { background: var(--accent-2); border-color: var(--accent-2); color: #fff; }
+.tb-create:hover:not(:disabled) { background: #3a8cf0; }
+.tb-create .tb-label { display: inline !important; }
 .tb-danger:hover { color: var(--danger); border-color: rgba(242,112,107,0.5); }
 .tb-select { background: rgba(0,0,0,0.3); color: var(--text); border: 1px solid var(--panel-border); border-radius: 7px; padding: 6px 8px; cursor: pointer; }
 .tb-input { width: 70px; background: rgba(0,0,0,0.3); color: var(--text); border: 1px solid var(--panel-border); border-radius: 7px; padding: 6px 8px; }

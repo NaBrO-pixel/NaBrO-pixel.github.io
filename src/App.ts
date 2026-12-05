@@ -76,6 +76,7 @@ export class App {
     };
 
     this.toolbar = new Toolbar($('toolbar'), {
+      create: () => this.openCreation(),
       play: () => this.play(),
       pause: () => this.pause(),
       step: () => this.step(),
