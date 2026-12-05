@@ -194,7 +194,9 @@ export class BodyRenderer {
       this.selection.visible = true;
       this.selection.position.copy(sel.position);
       const ringMin = 11 * cam.worldPerPixel(sel.position, viewportHeight);
-      this.selection.scale.setScalar(Math.max(sel.displayRadius * 2.9, ringMin * 2));
+      // Generous ring around small markers, but hug the body when it is large on screen.
+      const big = sel.displayRadius > ringMin * 4;
+      this.selection.scale.setScalar(Math.max(sel.displayRadius * (big ? 1.35 : 2.9), ringMin * 2));
     } else this.selection.visible = false;
   }
 

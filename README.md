@@ -40,8 +40,8 @@ paid services.
   corner orientation gizmo. The grid and axes can be toggled separately.
 - OrbitControls camera with full rotation, pan and zoom on mouse and touch. Double-click or double-tap a body
   to focus on it and follow it. Reset, Top, Front and Side views, plus a perspective/orthographic toggle.
-- **Go to body**: a ◀ / list / ▶ navigator under the camera buttons ("1. Sun", "2. Earth", …) focuses and follows the chosen
-  body, so zooming then centres on it. Keys `1`–`9` go to body N, `[` / `]` go to the previous / next body.
+- **Go to body**: a ◀ / list / ▶ navigator under the camera buttons ("1. Sun", "2. Earth", …) flies the camera close to the chosen
+  body (it fills about a fifth of the screen) and follows it, so zooming then centres on it. Keys `1`–`9` go to body N, `[` / `]` go to the previous / next body.
 - **Zoom**: − / + buttons (and `-` / `+` keys) zoom smoothly by a fixed step. Wheel/pinch sensitivity is adjustable under
   Settings → Camera; on touch screens it defaults to a gentler 0.45 (a pinch that doubles the finger gap zooms about 1.4×).
 - Per-body 3D trajectories in ring buffers. You can hide them per body, clear them, and set the maximum length.

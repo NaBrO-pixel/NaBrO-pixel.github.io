@@ -292,9 +292,9 @@ export class App {
     this.selectedId = id;
     this.followId = id;
     const getPos = () => this.bodyRenderer.renderState.get(id)?.position.clone() ?? new THREE.Vector3(b.position.x, b.position.y, b.position.z);
-    const st = this.bodyRenderer.renderState.get(id);
-    const r = Math.max(b.radius, st ? st.displayRadius * 0.6 : 0);
-    this.scene.camera.focus(getPos, r * 10);
+    // Frame the body by its true size (not its enlarged minimum-pixel marker), so "go to" really
+    // brings it close: the body fills roughly a fifth of the view height.
+    this.scene.camera.focus(getPos, Math.max(b.radius * 12, 1));
     this.refreshPanels(true);
   }
 
@@ -348,6 +348,8 @@ export class App {
     this.navSelect = h('select', { class: 'nav-select', 'aria-label': 'Go to body', title: 'Go to a body (keys 1–9)' });
     this.navSelect.addEventListener('change', () => {
       const id = this.navSelect.value;
+      // Always return to the placeholder so choosing the same body again still fires 'change'.
+      this.navSelect.value = '';
       if (id) this.focusBody(id);
     });
     nav.append(this.navPrev, this.navSelect, this.navNext);
@@ -356,13 +358,15 @@ export class App {
 
   private refreshBodyNav(): void {
     const bodies = this.sim.bodies;
-    const sig = `${this.selectedId}|${bodies.map((b) => `${b.id}:${b.name}`).join(',')}`;
+    const followed = this.followId ? this.sim.getBody(this.followId) : undefined;
+    const sig = `${followed?.name ?? ''}|${bodies.map((b) => `${b.id}:${b.name}`).join(',')}`;
     if (sig === this.navSig) return;
     this.navSig = sig;
-    const opts: HTMLOptionElement[] = [h('option', { value: '' }, bodies.length ? 'Go to body…' : 'No bodies yet')];
+    const head = bodies.length === 0 ? 'No bodies yet' : followed ? `At: ${followed.name} — go to…` : 'Go to body…';
+    const opts: HTMLOptionElement[] = [h('option', { value: '' }, head)];
     bodies.forEach((b, i) => opts.push(h('option', { value: b.id }, `${i + 1}. ${b.name}`)));
     this.navSelect.replaceChildren(...opts);
-    this.navSelect.value = this.selectedId && bodies.some((b) => b.id === this.selectedId) ? this.selectedId : '';
+    this.navSelect.value = '';
     const none = bodies.length === 0;
     this.navSelect.disabled = none;
     this.navPrev.disabled = none;
@@ -373,7 +377,8 @@ export class App {
   private goToAdjacent(dir: 1 | -1): void {
     const bodies = this.sim.bodies;
     if (bodies.length === 0) return;
-    const i = this.selectedId ? bodies.findIndex((b) => b.id === this.selectedId) : -1;
+    const cur = this.followId ?? this.selectedId;
+    const i = cur ? bodies.findIndex((b) => b.id === cur) : -1;
     const next = i < 0 ? (dir > 0 ? 0 : bodies.length - 1) : (i + dir + bodies.length) % bodies.length;
     this.focusBody(bodies[next].id);
   }
