@@ -89,7 +89,7 @@ describe('Saving and loading (TEST 10)', () => {
     expect(bad((d) => (d.simulation.bodies[0].volume = 0))).toThrow(/volume/);
     expect(bad((d) => (d.simulation.bodies[0].position.x = 'NaN'))).toThrow(/position/);
     expect(bad((d) => (d.simulation.bodies[0].color = 'javascript:alert(1)'))).toThrow(/color/);
-    expect(bad((d) => (d.simulation.bodies[0].type = 'wormhole'))).toThrow(/type/);
+    expect(bad((d) => (d.simulation.bodies[0].type = 'spaceship'))).toThrow(/type/);
     expect(bad((d) => (d.simulation.bodies[1].id = d.simulation.bodies[0].id))).toThrow(/duplicate/);
     expect(bad((d) => (d.settings.timestep = 0))).toThrow(/timestep/);
     expect(bad((d) => (d.settings.collisionMode = 'explode'))).toThrow(/collision/);

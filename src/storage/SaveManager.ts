@@ -81,7 +81,27 @@ function bodyDef(v: unknown, path: string): BodyDefinition {
     position: vec(o.position, `${path}.position`),
     velocity: vec(o.velocity, `${path}.velocity`),
     trailVisible: o.trailVisible === undefined ? true : bool(o.trailVisible, `${path}.trailVisible`),
+    ...(type === 'wormhole' && o.linkId !== undefined ? { linkId: linkIdOf(o.linkId, `${path}.linkId`) } : {}),
   };
+}
+
+function linkIdOf(v: unknown, path: string): string {
+  const id = str(v, path, 80);
+  if (!/^[A-Za-z0-9_-]+$/.test(id)) fail(path, 'contains invalid characters');
+  return id;
+}
+
+/** Keeps only wormhole links that point to another wormhole mouth in the same list. */
+function checkLinks<T extends BodyDefinition>(defs: T[]): T[] {
+  const byId = new Map(defs.map((d) => [d.id, d]));
+  return defs.map((d) => {
+    if (!d.linkId) return d;
+    const other = byId.get(d.linkId);
+    if (other && other !== d && other.type === 'wormhole') return d;
+    const { linkId: _drop, ...rest } = d;
+    void _drop;
+    return rest as T;
+  });
 }
 
 function settingsOf(v: unknown): Settings {
@@ -167,8 +187,8 @@ export function validateSaveData(raw: unknown): SaveData {
     simulation: {
       time: num(so.time ?? 0, 'simulation.time', { nonNegative: true }),
       stepCount: Math.round(num(so.stepCount ?? 0, 'simulation.stepCount', { nonNegative: true })),
-      bodies,
-      initialConfig,
+      bodies: checkLinks(bodies),
+      initialConfig: checkLinks(initialConfig),
     },
     settings: settingsOf(o.settings),
   };

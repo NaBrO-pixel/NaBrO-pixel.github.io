@@ -57,6 +57,7 @@ export class App {
   private navPrev!: HTMLButtonElement;
   private navNext!: HTMLButtonElement;
   private navSig = '';
+  private lastTeleportToast = 0;
   private selBar!: { root: HTMLElement; dot: HTMLElement; name: HTMLElement };
 
   constructor() {
@@ -75,6 +76,17 @@ export class App {
       toast(`${a.name} and ${b.name} merged (mass ${formatNumber(e.created.mass, 4)} kg).`, 'info');
       this.stats.resetReference();
       this.changed = true;
+    };
+    this.sim.onTeleport = (e) => {
+      // the jump is not a path through space: start a fresh trail at the exit
+      this.trails.clear(e.body.id);
+      this.stats.resetReference();
+      this.changed = true;
+      const now = performance.now();
+      if (now - this.lastTeleportToast > 1500) {
+        this.lastTeleportToast = now;
+        toast(`${e.body.name} went through ${e.from.name} and came out of ${e.to.name}.`, 'info', 2500);
+      }
     };
     this.sim.onInstability = () => {
       toast('Numerical instability detected (non-finite values). The last step was undone and the simulation paused. Reduce the timestep or add softening in Settings.', 'error', 9000);
@@ -148,7 +160,7 @@ export class App {
       $(`${side}-panel`).prepend(close);
     }
     this.creation = new CreationPanel($('creation-panel'), {
-      create: (def) => this.createBody(def),
+      create: (def, partner) => this.createBody(def, partner),
       cancel: () => undefined,
       setPicking: (active, plane, offset) => {
         this.placement.picking = active;
@@ -274,13 +286,15 @@ export class App {
     this.creation.open();
   }
 
-  private createBody(def: BodyDefinition): void {
+  private createBody(def: BodyDefinition, partner?: BodyDefinition): void {
     this.sim.addBody(def);
+    if (partner) this.sim.addBody(partner);
+    this.sim.markDirty();
     this.sim.ensureAccelerations();
     this.select(def.id);
     this.stats.resetReference();
     this.changed = true;
-    toast(`Created ${def.name}.`, 'success', 1800);
+    toast(partner ? `Created wormhole mouths ${def.name} and ${partner.name}.` : `Created ${def.name}.`, 'success', 2200);
     // If the new body is far outside the view, offer to frame it.
     const p = new THREE.Vector3(def.position.x, def.position.y, def.position.z);
     const cam = this.scene.camera;
@@ -320,6 +334,10 @@ export class App {
   private duplicate(id: string): void {
     const b = this.sim.getBody(id);
     if (!b) return;
+    if (b.isWormhole) {
+      toast('Wormhole mouths come in linked pairs and cannot be duplicated. Create a new wormhole instead.', 'warning', 4000);
+      return;
+    }
     this.pause();
     const off = Math.max(b.radius * 6, this.scene.camera.distance * 0.05);
     const copy = this.sim.duplicateBody(id, createId(), { x: off, y: 0, z: 0 });
@@ -335,11 +353,15 @@ export class App {
   private async deleteBody(id: string): Promise<void> {
     const b = this.sim.getBody(id);
     if (!b) return;
-    if (!(await confirmDialog('Delete body', `Delete ${b.name}? It is also removed from the initial configuration.`, 'Delete', true))) return;
-    this.sim.removeBody(id);
-    this.trails.remove(id);
-    if (this.selectedId === id) this.select(null);
-    if (this.followId === id) this.followId = null;
+    const partner = b.isWormhole && b.linkId ? this.sim.getBody(b.linkId) : undefined;
+    const what = partner ? `${b.name} and its other mouth ${partner.name}` : b.name;
+    if (!(await confirmDialog('Delete body', `Delete ${what}? It is also removed from the initial configuration.`, 'Delete', true))) return;
+    for (const rid of partner ? [id, partner.id] : [id]) {
+      this.sim.removeBody(rid);
+      this.trails.remove(rid);
+      if (this.selectedId === rid) this.select(null);
+      if (this.followId === rid) this.followId = null;
+    }
     this.stats.resetReference();
     this.changed = true;
   }
@@ -607,7 +629,7 @@ export class App {
   private applySettings(s: Settings): void {
     const prev = this.settings;
     this.settings = s;
-    this.sim.setParams({ dt: s.timestep, softening: s.softening, collisionMode: s.collisionMode, restitution: s.restitution });
+    this.sim.setParams({ dt: s.timestep, softening: s.softening, collisionMode: s.collisionMode, restitution: s.restitution, relativity: s.relativity });
     this.trails.setMaxPoints(s.trailMaxPoints);
     if (prev.lowQuality !== s.lowQuality || s === prev) {
       this.scene.setLowQuality(s.lowQuality);
@@ -806,6 +828,12 @@ export class App {
       isInitial: sel ? this.sim.isInitialBody(sel.id) : true,
       time: this.sim.time,
       trailPoints: sel ? this.trails.pointCount(sel.id) : 0,
+      relativity: this.settings.relativity,
+      clockRate: sel ? this.sim.clockRateOf(sel) : 1,
+      partner: (() => {
+        const p = sel?.isWormhole && sel.linkId ? this.sim.getBody(sel.linkId) : undefined;
+        return p ? { id: p.id, name: p.name } : null;
+      })(),
     });
     if (force) this.uiAccum = 0;
   }
@@ -813,7 +841,7 @@ export class App {
   private updateHud(): void {
     const cell = this.scene.grid.cellSize;
     setText(this.hud.grid, this.settings.showGrid ? `Grid cell ${formatNumber(cell, 2)} m` : '');
-    setText(this.hud.mode, this.scene.camera.isOrtho ? 'Orthographic' : 'Perspective');
+    setText(this.hud.mode, `${this.scene.camera.isOrtho ? 'Orthographic' : 'Perspective'}${this.settings.relativity ? ' · Relativity on (1PN)' : ''}`);
     const f = this.followId ? this.sim.getBody(this.followId) : null;
     this.hud.follow.hidden = !f;
     if (f) setText(this.hud.follow.querySelector('span')!, `Following ${f.name}`);
@@ -882,7 +910,7 @@ export class App {
       if (this.statsAccum <= 0) {
         this.statsAccum = 0.25;
         sim.ensureAccelerations();
-        this.stats.update(computeStatistics(sim.bodies, sim.params.G, sim.params.softening), sim.params.dt);
+        this.stats.update(computeStatistics(sim.bodies, sim.params.G, sim.params.softening), sim.params.dt, sim.params.relativity);
       }
     }
     this.autosaveAccum += realDt;

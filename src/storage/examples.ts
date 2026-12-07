@@ -24,7 +24,7 @@ function zeroMomentum(defs: BodyDefinition[]): BodyDefinition[] {
 
 function build(name: string, defs: BodyDefinition[], settings: Partial<Settings>): SaveData {
   const s = { ...DEFAULT_SETTINGS, showTrajectories: true, ...settings };
-  const sim = new Simulation({ dt: s.timestep, softening: s.softening, collisionMode: s.collisionMode, restitution: s.restitution });
+  const sim = new Simulation({ dt: s.timestep, softening: s.softening, collisionMode: s.collisionMode, restitution: s.restitution, relativity: s.relativity });
   for (const d of defs) sim.addBody(d);
   return snapshotSimulation(sim, s, name);
 }
@@ -151,6 +151,59 @@ export const EXAMPLES: Example[] = [
         body('Doomed red dwarf', 'star', '#ff6a4a', 0.3 * SUN.mass, 4.1e25, [0, 0, 0.35 * AU], [5000, 0, 0]),
       ];
       return build('Black hole with stars', zeroMomentum(defs), { timestep: 300, timeRate: 86400, collisionMode: 'merge' });
+    },
+  },
+  {
+    name: 'Relativistic rosette orbit',
+    description:
+      'Two stars on eccentric orbits close to a 4-million-solar-mass black hole, with relativity on: each orbit turns (precesses) every lap, by about 10° and 3.5°, tracing a rosette.',
+    build: () => {
+      const M = 4e6 * SUN.mass;
+      const GM = G * M;
+      // apoapsis start: r_a = a(1+e), v_a = sqrt(GM(1-e)/(a(1+e)))
+      const star = (a: number, e: number) => ({ ra: a * (1 + e), va: Math.sqrt((GM * (1 - e)) / (a * (1 + e))) });
+      const s1 = star(1e12, 0.6);
+      const s2 = star(2e12, 0.3);
+      const inc = (30 * Math.PI) / 180;
+      const defs = [
+        body('Sgr A*-like black hole', 'blackhole', '#ffb35c', M, blackHoleVolume(M), [0, 0, 0], [0, 0, 0]),
+        body('S1 (e = 0.6)', 'star', '#9cc8ff', 10 * SUN.mass, 8 * SUN.volume, [s1.ra, 0, 0], [0, s1.va, 0]),
+        body('S2 (e = 0.3, 30°)', 'star', '#ffe08a', 15 * SUN.mass, 12 * SUN.volume, [-s2.ra, 0, 0], [0, -s2.va * Math.cos(inc), s2.va * Math.sin(inc)]),
+      ];
+      return build('Relativistic rosette orbit', zeroMomentum(defs), { timestep: 60, timeRate: 86400, relativity: true, trailMaxPoints: 15000, collisionMode: 'merge' });
+    },
+  },
+  {
+    name: 'Wormhole between orbits',
+    description:
+      'A planet catches up with a wormhole mouth on Earth’s orbit and comes out of the other mouth on a Mars-like orbit, continuing on a new, eccentric orbit. (Wormholes are speculative.)',
+    build: () => {
+      const r1 = AU;
+      const r2 = 1.6 * AU;
+      const v1 = vc(SUN.mass, r1);
+      const v2 = vc(SUN.mass, r2);
+      const throat = 3.351e25; // volume of a 200,000 km throat
+      // State at the moment the planet reaches mouth A (t = T): 4 km/s faster than the mouth,
+      // coming from behind along the orbit. Mouth B is on the far side of the Sun.
+      const atArrival = [
+        body('Sun', 'star', '#ffd27a', SUN.mass, SUN.volume, [0, 0, 0], [0, 0, 0]),
+        { ...body('Mouth A', 'wormhole', '#a78bfa', 1e20, throat, [r1, 0, 0], [0, v1, 0]) },
+        { ...body('Mouth B', 'wormhole', '#a78bfa', 1e20, throat, [-r2, 0, 0], [0, -v2, 0]) },
+        body('Traveller', 'planet', '#4ade80', 5.972e24, 1.08321e21, [r1, 0, 0], [-500, v1 + 4000, 0]),
+      ];
+      atArrival[1].linkId = atArrival[2].id;
+      atArrival[2].linkId = atArrival[1].id;
+      // Velocity Verlet is time-reversible: run the system backwards for 25 days (reverse all
+      // velocities, step forward, reverse again) to get the starting state that arrives on target.
+      const dt = 600;
+      const back = new Simulation({ dt, collisionMode: 'pass' });
+      for (const d of atArrival) back.addBody({ ...d, type: d.type === 'wormhole' ? 'planet' : d.type, linkId: undefined, velocity: { x: -d.velocity.x, y: -d.velocity.y, z: -d.velocity.z } });
+      for (let i = 0; i < (25 * 86400) / dt; i++) back.step();
+      const start = atArrival.map((d, i) => {
+        const b = back.bodies[i];
+        return { ...d, position: { ...b.position }, velocity: { x: -b.velocity.x, y: -b.velocity.y, z: -b.velocity.z } };
+      });
+      return build('Wormhole between orbits', start, { timestep: dt, timeRate: 86400 * 2, collisionMode: 'merge' });
     },
   },
   {

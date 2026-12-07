@@ -81,6 +81,7 @@ export const BODY_PRESETS: BodyPreset[] = [
   { label: 'Moon-like moon', type: 'moon', mass: 7.342e22, volume: 2.1958e19, color: '#c8c8c8' },
   { label: 'Stellar black hole (10 M☉)', type: 'blackhole', mass: 1.989e31, volume: blackHoleVolume(1.989e31), color: '#ff9a3c' },
   { label: 'Supermassive black hole (4×10⁶ M☉)', type: 'blackhole', mass: 8.26e36, volume: blackHoleVolume(8.26e36), color: '#ffb35c' },
+  { label: 'Wormhole (throat 200,000 km)', type: 'wormhole', mass: 1e20, volume: 3.351e25, color: '#a78bfa' },
   { label: 'Small asteroid', type: 'custom', mass: 1e15, volume: 4.2e11, color: '#9a8f80' },
 ];
 
@@ -89,5 +90,6 @@ export const DEFAULT_COLORS: Record<BodyType, string> = {
   star: '#ffd27a',
   moon: '#c8c8c8',
   blackhole: '#ff9a3c',
+  wormhole: '#a78bfa',
   custom: '#b48cff',
 };

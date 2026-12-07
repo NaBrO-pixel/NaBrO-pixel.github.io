@@ -1,9 +1,9 @@
 import { CelestialBody, type BodyDefinition, type BodyType, radiusFromVolume } from '../objects/CelestialBody';
 import { cloneDefinition } from '../objects/BodyFactory';
-import { G as G_CONST } from './constants';
-import { computeAccelerations } from './GravityEngine';
+import { C_LIGHT, G as G_CONST } from './constants';
+import { addPostNewtonianAccelerations, clockRate, computeAccelerations, potentialAt } from './GravityEngine';
 import { velocityVerletStep } from './Integrator';
-import { CollisionSystem, type CollisionMode, type MergeEvent } from './CollisionSystem';
+import { CollisionSystem, closestApproachSq, type CollisionMode, type MergeEvent } from './CollisionSystem';
 import { cloneVec, isFiniteVec, type Vec3 } from './vector';
 
 export interface SimulationParams {
@@ -16,6 +16,8 @@ export interface SimulationParams {
   collisionMode: CollisionMode;
   /** Coefficient of restitution for bounce mode (0..1). */
   restitution: number;
+  /** Adds first post-Newtonian (general-relativity) corrections and tracks each body's proper time. */
+  relativity: boolean;
 }
 
 export const DEFAULT_PARAMS: SimulationParams = {
@@ -24,7 +26,15 @@ export const DEFAULT_PARAMS: SimulationParams = {
   softening: 0,
   collisionMode: 'merge',
   restitution: 0.8,
+  relativity: false,
 };
+
+/** A body that went into one wormhole mouth and came out of the other. */
+export interface TeleportEvent {
+  body: CelestialBody;
+  from: CelestialBody;
+  to: CelestialBody;
+}
 
 export interface AdvanceResult {
   steps: number;
@@ -61,6 +71,7 @@ export class Simulation {
 
   onMerge: ((e: MergeEvent) => void) | null = null;
   onInstability: (() => void) | null = null;
+  onTeleport: ((e: TeleportEvent) => void) | null = null;
 
   private collisions = new CollisionSystem();
   private accDirty = true;
@@ -78,7 +89,7 @@ export class Simulation {
       throw new Error('Restitution must be between 0 and 1.');
     const softChanged = p.softening !== undefined && p.softening !== this.params.softening;
     this.params = { ...this.params, ...p };
-    if (softChanged || p.G !== undefined) this.accDirty = true;
+    if (softChanged || p.G !== undefined || p.relativity !== undefined) this.accDirty = true;
     if (p.collisionMode !== undefined) this.collisions.reset();
   }
 
@@ -185,8 +196,19 @@ export class Simulation {
   /** Makes sure every body's acceleration matches the current positions. */
   ensureAccelerations(): void {
     if (!this.accDirty) return;
-    computeAccelerations(this.bodies, this.params.G, this.params.softening);
+    this.computeAcc(this.bodies);
     this.accDirty = false;
+  }
+
+  private computeAcc(bodies: readonly CelestialBody[]): void {
+    const { G, softening, relativity } = this.params;
+    computeAccelerations(bodies, G, softening);
+    if (relativity) addPostNewtonianAccelerations(bodies, G, C_LIGHT, softening);
+  }
+
+  /** dτ/dt of a body's own clock (weak-field approximation), whether or not relativity is on. */
+  clockRateOf(body: CelestialBody): number {
+    return clockRate(potentialAt(body, this.bodies, this.params.G, this.params.softening), body.speed, C_LIGHT);
   }
 
   /**
@@ -194,7 +216,7 @@ export class Simulation {
    * Returns false if the step produced non-finite values (the step is undone in that case).
    */
   step(): boolean {
-    const { dt, G, softening } = this.params;
+    const { dt, relativity } = this.params;
     const bodies = this.bodies;
     if (bodies.length === 0) {
       this.time += dt;
@@ -212,7 +234,9 @@ export class Simulation {
       bk[k + 3] = b.velocity.x; bk[k + 4] = b.velocity.y; bk[k + 5] = b.velocity.z;
       bk[k + 6] = b.acceleration.x; bk[k + 7] = b.acceleration.y; bk[k + 8] = b.acceleration.z;
     }
-    velocityVerletStep(bodies, dt, (bs) => computeAccelerations(bs, G, softening));
+    // proper time uses the clock rates at the start of the step
+    if (relativity) for (const b of bodies) b.properTime += dt * this.clockRateOf(b);
+    velocityVerletStep(bodies, dt, (bs) => this.computeAcc(bs), relativity);
 
     let finite = true;
     for (let i = 0; i < n && finite; i++) {
@@ -242,11 +266,52 @@ export class Simulation {
       this.bodies = res.bodies;
       for (const m of res.merges) this.onMerge?.(m);
     }
-    if (res.changed) {
+    const teleported = this.processWormholes();
+    if (res.changed || teleported) {
       this.accDirty = true;
       this.ensureAccelerations();
     }
     return true;
+  }
+
+  /**
+   * Wormhole transport. A body whose centre passes within a mouth's throat radius during the last
+   * step (swept test) leaves the linked mouth: it keeps its velocity relative to the mouth and its
+   * direction of travel, and appears just outside the exit throat. Mouths never collide with anything.
+   * This is a game mechanic, not physics: momentum and energy are not conserved by the jump.
+   */
+  private processWormholes(): boolean {
+    let any = false;
+    for (const w of this.bodies) {
+      if (!w.isWormhole || !w.linkId) continue;
+      const exit = this.getBody(w.linkId);
+      if (!exit || !exit.isWormhole) continue;
+      const r2 = w.radius * w.radius;
+      for (const b of this.bodies) {
+        if (b.isWormhole) continue;
+        if (closestApproachSq(w, b) >= r2) continue;
+        // velocity relative to the entry mouth; it is kept relative to the exit mouth
+        const rvx = b.velocity.x - w.velocity.x;
+        const rvy = b.velocity.y - w.velocity.y;
+        const rvz = b.velocity.z - w.velocity.z;
+        let dx = rvx, dy = rvy, dz = rvz;
+        let len = Math.hypot(dx, dy, dz);
+        if (!(len > 0)) {
+          dx = b.position.x - w.position.x;
+          dy = b.position.y - w.position.y;
+          dz = b.position.z - w.position.z;
+          len = Math.hypot(dx, dy, dz);
+          if (!(len > 0)) { dx = 1; dy = 0; dz = 0; len = 1; }
+        }
+        const out = (exit.radius + b.radius) * 1.02;
+        b.position = { x: exit.position.x + (dx / len) * out, y: exit.position.y + (dy / len) * out, z: exit.position.z + (dz / len) * out };
+        b.prevPosition = cloneVec(b.position);
+        b.velocity = { x: exit.velocity.x + rvx, y: exit.velocity.y + rvy, z: exit.velocity.z + rvz };
+        any = true;
+        this.onTeleport?.({ body: b, from: w, to: exit });
+      }
+    }
+    return any;
   }
 
   /**

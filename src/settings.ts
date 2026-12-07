@@ -8,6 +8,8 @@ export interface Settings {
   softening: number; // m
   collisionMode: CollisionMode;
   restitution: number;
+  /** First post-Newtonian (general relativity) corrections and proper-time clocks. */
+  relativity: boolean;
   // time
   /** Simulated seconds per real second at 1x speed. */
   timeRate: number;
@@ -44,6 +46,7 @@ export const DEFAULT_SETTINGS: Settings = {
   softening: 0,
   collisionMode: 'merge',
   restitution: 0.8,
+  relativity: false,
   timeRate: 86400,
   speedMultiplier: 1,
   showGrid: true,

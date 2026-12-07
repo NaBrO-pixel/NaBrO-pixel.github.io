@@ -1,13 +1,14 @@
 import { cloneVec, length, lengthSq, vec3, type Vec3 } from '../physics/vector';
 import { C_LIGHT, G } from '../physics/constants';
 
-export type BodyType = 'planet' | 'star' | 'moon' | 'blackhole' | 'custom';
-export const BODY_TYPES: BodyType[] = ['planet', 'star', 'moon', 'blackhole', 'custom'];
+export type BodyType = 'planet' | 'star' | 'moon' | 'blackhole' | 'wormhole' | 'custom';
+export const BODY_TYPES: BodyType[] = ['planet', 'star', 'moon', 'blackhole', 'wormhole', 'custom'];
 export const BODY_TYPE_LABELS: Record<BodyType, string> = {
   planet: 'Planet',
   star: 'Star',
   moon: 'Moon',
   blackhole: 'Black Hole',
+  wormhole: 'Wormhole',
   custom: 'Custom Body',
 };
 
@@ -26,6 +27,8 @@ export interface BodyDefinition {
   /** m/s */
   velocity: Vec3;
   trailVisible?: boolean;
+  /** Wormholes only: id of the other mouth of the same wormhole. */
+  linkId?: string;
 }
 
 /** Density from mass and volume: rho = m / V (kg/m^3). */
@@ -85,6 +88,10 @@ export class CelestialBody {
   initialVelocity: Vec3;
 
   trailVisible: boolean;
+  /** Wormholes only: id of the linked mouth. */
+  linkId: string | undefined;
+  /** Proper time τ elapsed on this body's own clock (s); advanced only when relativity is on. */
+  properTime = 0;
 
   constructor(def: BodyDefinition) {
     this.id = def.id;
@@ -100,6 +107,7 @@ export class CelestialBody {
     this.initialPosition = cloneVec(def.position);
     this.initialVelocity = cloneVec(def.velocity);
     this.trailVisible = def.trailVisible ?? true;
+    this.linkId = def.type === 'wormhole' ? def.linkId : undefined;
   }
 
   get density(): number {
@@ -113,6 +121,10 @@ export class CelestialBody {
 
   get isBlackHole(): boolean {
     return this.type === 'blackhole';
+  }
+
+  get isWormhole(): boolean {
+    return this.type === 'wormhole';
   }
 
   get speed(): number {
@@ -141,6 +153,7 @@ export class CelestialBody {
       position: cloneVec(this.position),
       velocity: cloneVec(this.velocity),
       trailVisible: this.trailVisible,
+      ...(this.linkId ? { linkId: this.linkId } : {}),
     };
   }
 }

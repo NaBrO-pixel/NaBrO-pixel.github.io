@@ -31,6 +31,7 @@ export async function openSettingsDialog(current: Settings): Promise<Settings | 
   const vacc = numberField('Fixed: acceleration', 'm of arrow per m/s²', current.accelerationScale, { positive: true });
   const vforce = numberField('Fixed: force', 'm of arrow per N', current.forceScale, { positive: true });
   const low = h('input', { type: 'checkbox', checked: current.lowQuality });
+  const rel = h('input', { type: 'checkbox', checked: current.relativity, 'aria-label': 'Relativity' });
   const zoomOut = h('output', { class: 'mono' }, current.zoomSensitivity.toFixed(2));
   const zoomSens = h('input', { type: 'range', min: '0.05', max: '2', step: '0.05', value: String(current.zoomSensitivity), 'aria-label': 'Zoom sensitivity', class: 'range' });
   zoomSens.addEventListener('input', () => (zoomOut.textContent = Number(zoomSens.value).toFixed(2)));
@@ -44,6 +45,8 @@ export async function openSettingsDialog(current: Settings): Promise<Settings | 
     h('div', { class: 'row-2' }, dt.el, soft.el),
     h('div', { class: 'row-2' }, h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Collision mode'), mode), rest.el),
     h('p', { class: 'hint' }, `G = ${formatNumber(G, 6)} m³ kg⁻¹ s⁻² (fixed). Smaller Δt is more accurate but slower. Softening ε replaces r² with r² + ε² in the force law (0 = exact Newtonian).`),
+    h('label', { class: 'check' }, rel, ' Relativity: general-relativity corrections (1st post-Newtonian) and proper-time clocks'),
+    h('p', { class: 'hint' }, 'Adds the velocity-dependent 1PN term that makes orbits precess (Mercury: 43″ per century; much faster near black holes) and tracks each body’s own clock, slowed by speed and gravity. Not included: light bending, gravitational waves, higher orders. Newtonian energy is then no longer exactly conserved.'),
     h('h4', {}, 'Time'),
     h('div', { class: 'row-2' }, h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Simulated time per real second at 1×'), rateSel), rateCustom.el),
     h('p', { class: 'hint' }, 'The speed buttons multiply this rate. Speed never changes Δt, G or any physical property.'),
@@ -73,6 +76,7 @@ export async function openSettingsDialog(current: Settings): Promise<Settings | 
           softening: soft.value(),
           collisionMode: mode.value as Settings['collisionMode'],
           restitution: rest.value(),
+          relativity: rel.checked,
           timeRate: rate,
           trailMaxPoints: Math.round(trail.value()),
           minBodyPixels: minPx.value(),

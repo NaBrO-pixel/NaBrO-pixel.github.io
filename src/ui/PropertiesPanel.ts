@@ -24,6 +24,11 @@ export interface PropertiesContext {
   isInitial: boolean;
   time: number;
   trailPoints: number;
+  /** Relativity setting and this body's clock rate dτ/dt (weak-field). */
+  relativity: boolean;
+  clockRate: number;
+  /** Wormholes: the linked mouth, if it exists. */
+  partner: { id: string; name: string } | null;
 }
 
 type Rows = Record<string, { el: HTMLElement; value: HTMLElement }>;
@@ -151,8 +156,9 @@ export class PropertiesPanel {
         ['mass', 'Mass'],
         ['volume', 'Volume'],
         ['density', 'Density'],
-        ['radius', b.type === 'blackhole' ? 'Event horizon r = 2GM/c²' : 'Radius'],
+        ['radius', b.type === 'blackhole' ? 'Event horizon r = 2GM/c²' : b.type === 'wormhole' ? 'Throat radius' : 'Radius'],
       ]),
+      ...(b.isWormhole ? [this.wormholeSection(b, ctx)] : []),
       section('Position (m)', [
         ['px', 'X'],
         ['py', 'Y'],
@@ -174,6 +180,11 @@ export class PropertiesPanel {
         ['ke', 'Kinetic energy'],
         ['force', 'Gravitational force |F|'],
         ['fvec', 'F (x, y, z)'],
+      ]),
+      section('Relativity', [
+        ['beta', 'Speed v/c'],
+        ['rate', 'Clock rate dτ/dt'],
+        ['tau', 'Proper time τ'],
       ]),
       section('Initial conditions', [
         ['ip', 'Position'],
@@ -213,12 +224,24 @@ export class PropertiesPanel {
     const iv = b.initialVelocity;
     t('ip', ctx.isInitial ? `${formatNumber(ip.x, 4)}, ${formatNumber(ip.y, 4)}, ${formatNumber(ip.z, 4)} m` : 'formed by merge');
     t('iv', ctx.isInitial ? `${formatNumber(iv.x, 4)}, ${formatNumber(iv.y, 4)}, ${formatNumber(iv.z, 4)} m/s` : '—');
+    const C = 299792458;
+    t('beta', formatNumber(b.speed / C, 4));
+    t('rate', ctx.clockRate > 0 ? (1 - ctx.clockRate < 1e-6 ? `1 − ${formatNumber(1 - ctx.clockRate, 4)}` : formatNumber(ctx.clockRate, 6)) : '0 (at a horizon)');
+    t('tau', ctx.relativity ? `${formatNumber(b.properTime, 7)} s (coordinate ${formatNumber(ctx.time, 7)} s)` : 'off — turn on Relativity in Settings');
     this.followBtn?.classList.toggle('active', ctx.following);
     this.trailBtn?.classList.toggle('active', b.trailVisible);
     this.ctx = ctx;
   }
 
-  private ctx: PropertiesContext = { following: false, isInitial: true, time: 0, trailPoints: 0 };
+  private ctx: PropertiesContext = { following: false, isInitial: true, time: 0, trailPoints: 0, relativity: false, clockRate: 1, partner: null };
+
+  private wormholeSection(b: CelestialBody, ctx: PropertiesContext): HTMLElement {
+    const p = ctx.partner;
+    return h('section', { class: 'props-section' }, h('h4', {}, 'Wormhole'),
+      h('div', { class: 'read-row' }, h('span', { class: 'rl' }, 'Other mouth'),
+        p ? h('button', { class: 'btn btn-small', type: 'button', onclick: () => this.cb.focus(p.id) }, `Go to ${p.name}`) : h('span', { class: 'rv' }, 'none (inactive)')),
+      h('p', { class: 'hint' }, `Bodies entering ${b.name} come out of ${p ? p.name : 'the other mouth'} with the same velocity relative to the mouth. Speculative: a game mechanic, not established physics.`));
+  }
 
   /** Editing form. The simulation is paused (by beginEdit) before this is shown. */
   private renderEdit(): void {
@@ -228,8 +251,10 @@ export class PropertiesPanel {
     clear(this.content);
     const name = h('input', { class: 'input', type: 'text', maxlength: '64', value: b.name, 'aria-label': 'Name' });
     const type = h('select', { class: 'input', 'aria-label': 'Type' });
-    for (const t of BODY_TYPES) type.append(h('option', { value: t }, BODY_TYPE_LABELS[t]));
+    // Wormhole mouths come in linked pairs: a body cannot become one, and a mouth stays one.
+    for (const t of BODY_TYPES) if ((t === 'wormhole') === b.isWormhole) type.append(h('option', { value: t }, BODY_TYPE_LABELS[t]));
     type.value = b.type;
+    type.disabled = b.isWormhole;
     const color = h('input', { class: 'input color', type: 'color', value: b.color, 'aria-label': 'Colour' });
     const mass = numberField('Mass', 'kg', b.mass, { positive: true });
     const volume = numberField('Volume', 'm³', b.volume, { positive: true });

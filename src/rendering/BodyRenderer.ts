@@ -11,6 +11,9 @@ interface BodyVisual {
   /** Black holes only: accretion disc (in the XY plane) and camera-facing photon ring. */
   disk: THREE.Mesh | null;
   photon: THREE.Sprite | null;
+  /** Wormholes only: camera-facing swirl and rim. */
+  swirl: THREE.Sprite | null;
+  rim: THREE.Sprite | null;
   label: CSS2DObject;
   labelText: HTMLSpanElement;
   type: CelestialBody['type'];
@@ -32,6 +35,8 @@ export class BodyRenderer {
   private geomLow = new THREE.SphereGeometry(1, 20, 14);
   private diskGeom = new THREE.PlaneGeometry(2, 2, 24, 24); // subdivided: keeps log-depth interpolation accurate
   private clock = new THREE.Clock();
+  /** Dashed lines joining the two mouths of each wormhole, keyed by the lower mouth id. */
+  private links = new Map<string, THREE.Line>();
   private lowQuality = false;
   private selection: THREE.Sprite;
   private starLights: THREE.PointLight[] = [];
@@ -69,9 +74,13 @@ export class BodyRenderer {
   private createVisual(body: CelestialBody): BodyVisual {
     const color = new THREE.Color(body.color);
     const bh = body.type === 'blackhole';
+    const wh = body.type === 'wormhole';
     const material =
-      body.type === 'star' || bh
-        ? new THREE.MeshBasicMaterial({ color: bh ? 0x000000 : color })
+      body.type === 'star' || bh || wh
+        ? new THREE.MeshBasicMaterial(
+            // a wormhole throat is see-through: its swirl is drawn inside it
+            wh ? { color: color.clone().multiplyScalar(0.12), transparent: true, opacity: 0.85, depthWrite: false } : { color: bh ? 0x000000 : color },
+          )
         : new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0, emissive: color.clone().multiplyScalar(0.05) });
     const mesh = new THREE.Mesh(this.lowQuality ? this.geomLow : this.geomHigh, material);
     mesh.userData.bodyId = body.id;
@@ -97,6 +106,19 @@ export class BodyRenderer {
       );
       this.group.add(photon);
     }
+    let swirl: THREE.Sprite | null = null;
+    let rim: THREE.Sprite | null = null;
+    if (wh) {
+      swirl = new THREE.Sprite(
+        new THREE.SpriteMaterial({ map: accretionDiskTexture(), color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.9 }),
+      );
+      rim = new THREE.Sprite(
+        new THREE.SpriteMaterial({ map: photonRingTexture(), color: color.clone().lerp(new THREE.Color(0xffffff), 0.35), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }),
+      );
+      swirl.renderOrder = 2;
+      rim.renderOrder = 3;
+      this.group.add(swirl, rim);
+    }
     const div = document.createElement('div');
     div.className = 'body-label';
     const dot = document.createElement('i');
@@ -108,7 +130,7 @@ export class BodyRenderer {
     label.center.set(-0.08, 1.15);
     mesh.add(label);
     this.group.add(mesh);
-    return { mesh, material, glow, disk, photon, label, labelText: text, type: body.type, color: body.color, name: body.name };
+    return { mesh, material, glow, disk, photon, swirl, rim, label, labelText: text, type: body.type, color: body.color, name: body.name };
   }
 
   private disposeVisual(v: BodyVisual): void {
@@ -127,6 +149,11 @@ export class BodyRenderer {
     if (v.photon) {
       this.group.remove(v.photon);
       v.photon.material.dispose();
+    }
+    for (const s of [v.swirl, v.rim]) {
+      if (!s) continue;
+      this.group.remove(s);
+      s.material.dispose();
     }
   }
 
@@ -154,7 +181,10 @@ export class BodyRenderer {
       if (v.color !== b.color) {
         v.color = b.color;
         const c = new THREE.Color(b.color);
-        if (v.type !== 'blackhole') v.material.color.copy(c);
+        if (v.type === 'wormhole') v.material.color.copy(c).multiplyScalar(0.12);
+        else if (v.type !== 'blackhole') v.material.color.copy(c);
+        if (v.swirl) v.swirl.material.color.copy(c);
+        if (v.rim) v.rim.material.color.copy(c).lerp(new THREE.Color(0xffffff), 0.35);
         if (v.disk) (v.disk.material as THREE.MeshBasicMaterial).color.copy(c);
         if (v.photon) v.photon.material.color.copy(c).lerp(new THREE.Color(0xffffff), 0.45);
         if (v.material instanceof THREE.MeshStandardMaterial) v.material.emissive.copy(c).multiplyScalar(0.05);
@@ -201,6 +231,13 @@ export class BodyRenderer {
         v.photon.position.copy(tmp);
         v.photon.scale.setScalar(r * (enlarged ? 3.2 : 7.2));
       }
+      if (v.swirl && v.rim) {
+        v.swirl.position.copy(tmp);
+        v.swirl.scale.setScalar(r * 2.9);
+        v.swirl.material.rotation = spin * 1.7;
+        v.rim.position.copy(tmp);
+        v.rim.scale.setScalar(r * 2.75);
+      }
       if (v.glow) {
         v.glow.position.copy(tmp);
         v.glow.scale.setScalar(r * 5);
@@ -214,6 +251,7 @@ export class BodyRenderer {
       st.position.copy(tmp);
       st.displayRadius = r;
     }
+    this.updateLinks(bodies);
     // Lighting: the most massive stars become point lights; without stars a camera headlight is used.
     stars.sort((a, b) => b.b.mass - a.b.mass);
     for (let i = 0; i < MAX_STAR_LIGHTS; i++) {
@@ -252,5 +290,46 @@ export class BodyRenderer {
     for (const v of this.visuals.values()) this.disposeVisual(v);
     this.visuals.clear();
     this.renderState.clear();
+  }
+
+  /** Keeps one dashed line between the two mouths of every linked wormhole. */
+  private updateLinks(bodies: readonly CelestialBody[]): void {
+    const seen = new Set<string>();
+    for (const b of bodies) {
+      if (!b.isWormhole || !b.linkId || b.id > b.linkId) continue;
+      const a = this.renderState.get(b.id);
+      const c = this.renderState.get(b.linkId);
+      if (!a || !c) continue;
+      seen.add(b.id);
+      let line = this.links.get(b.id);
+      if (!line) {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+        line = new THREE.Line(g, new THREE.LineDashedMaterial({ color: b.color, transparent: true, opacity: 0.45, dashSize: 1, gapSize: 1, depthWrite: false }));
+        line.frustumCulled = false;
+        this.links.set(b.id, line);
+        this.group.add(line);
+      }
+      // origin-relative vertices keep float32 precision at astronomical distances
+      line.position.copy(a.position);
+      const d = c.position.clone().sub(a.position);
+      const attr = line.geometry.getAttribute('position') as THREE.BufferAttribute;
+      attr.setXYZ(0, 0, 0, 0);
+      attr.setXYZ(1, d.x, d.y, d.z);
+      attr.needsUpdate = true;
+      const len = d.length();
+      const mat = line.material as THREE.LineDashedMaterial;
+      mat.dashSize = len / 60;
+      mat.gapSize = len / 60;
+      mat.color.set(b.color);
+      line.computeLineDistances();
+    }
+    for (const [id, line] of this.links) {
+      if (seen.has(id)) continue;
+      this.group.remove(line);
+      line.geometry.dispose();
+      (line.material as THREE.Material).dispose();
+      this.links.delete(id);
+    }
   }
 }

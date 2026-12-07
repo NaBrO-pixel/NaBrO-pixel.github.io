@@ -8,7 +8,8 @@ import { bindBlackHoleVolume, numberField, speedControl, vecField } from './fiel
 import { formatNumber } from './format';
 
 export interface CreationCallbacks {
-  create(def: BodyDefinition): void;
+  /** Creates a body; `partner` is the second mouth when a wormhole is created. */
+  create(def: BodyDefinition, partner?: BodyDefinition): void;
   cancel(): void;
   /** Starts/stops picking a point on a plane in the viewport. */
   setPicking(active: boolean, plane: PlacementPlane, offset: number): void;
@@ -27,6 +28,8 @@ export class CreationPanel {
   private colorInput: HTMLInputElement;
   private presetSelect: HTMLSelectElement;
   private pos = vecField('Position', 'm', { x: 0, y: 0, z: 0 });
+  private exitPos = vecField('Exit mouth position', 'm', { x: 0, y: 1.495978707e11, z: 0 });
+  private wormholeBox!: HTMLElement;
   private vel = vecField('Initial velocity', 'm/s', { x: 0, y: 0, z: 0 });
   private speedCtl = speedControl(this.vel);
   private mass = numberField('Mass', 'kg', 5.972e24, { positive: true });
@@ -43,6 +46,7 @@ export class CreationPanel {
   private orbitMsg: HTMLElement;
   private error: HTMLElement;
   private counter = 1;
+  private syncWormhole: () => void = () => undefined;
   private bh!: { note: HTMLElement; refresh(): void };
   isOpen = false;
   picking = false;
@@ -73,6 +77,15 @@ export class CreationPanel {
     this.radiusOut = h('span', { class: 'mono' });
     for (const f of [this.mass, this.volume]) f.input.addEventListener('input', () => this.updateDerived());
     this.bh = bindBlackHoleVolume(this.typeSelect, this.mass, this.volume, () => this.updateDerived());
+    this.wormholeBox = h('section', { class: 'form-section wormhole-box' }, h('h4', {}, 'Wormhole'),
+      h('p', { class: 'hint' },
+        'Creates two linked mouths: one at the position above, one here. A body whose centre enters either throat (the radius set by the volume) comes out of the other mouth, keeping its speed and direction relative to the mouth. ',
+        h('strong', {}, 'Speculative: '), 'general relativity has wormhole solutions, but none is known to exist or to be traversable; the jump is a game mechanic, not physics.'),
+      this.exitPos.el);
+    const syncWormhole = () => (this.wormholeBox.hidden = this.typeSelect.value !== 'wormhole');
+    this.typeSelect.addEventListener('change', syncWormhole);
+    this.presetSelect.addEventListener('change', syncWormhole);
+    this.syncWormhole = syncWormhole;
     for (const f of this.pos.fields) f.input.addEventListener('input', () => this.updatePreview());
 
     this.planeSelect = h('select', { class: 'input', 'aria-label': 'Placement plane' }, h('option', { value: 'XY' }, 'XY plane'), h('option', { value: 'XZ' }, 'XZ plane'), h('option', { value: 'YZ' }, 'YZ plane'));
@@ -126,6 +139,7 @@ export class CreationPanel {
         h('div', { class: 'derived' }, h('div', {}, 'Density ', this.densityOut), h('div', {}, 'Radius ', this.radiusOut)),
         this.bh.note,
       ),
+      this.wormholeBox,
       h('section', { class: 'form-section' }, h('h4', {}, 'Initial velocity'),
         this.vel.el,
         this.speedCtl.el,
@@ -164,6 +178,7 @@ export class CreationPanel {
     this.speedCtl.refresh();
     this.orbitMsg.textContent = '';
     this.bh.refresh();
+    this.syncWormhole();
     this.error.textContent = '';
     this.refreshOrbitTargets();
     this.updatePreview();
@@ -275,6 +290,27 @@ export class CreationPanel {
     const v = validateDefinition(def);
     if (!v.ok) {
       this.error.textContent = Object.values(v.errors).join(' ');
+      return;
+    }
+    if (def.type === 'wormhole') {
+      if (!this.exitPos.valid()) {
+        this.error.textContent = 'Exit mouth position must be finite numbers.';
+        return;
+      }
+      const exit = this.exitPos.value();
+      const p = def.position;
+      if (Math.hypot(exit.x - p.x, exit.y - p.y, exit.z - p.z) < 3 * radiusFromVolume(def.volume)) {
+        this.error.textContent = 'The two mouths overlap: move the exit mouth further away or make the throat smaller.';
+        return;
+      }
+      const base = def.name.slice(0, 60);
+      const b: BodyDefinition = { ...def, id: createId(), name: `${base} B`, position: exit, velocity: { ...def.velocity } };
+      def.name = `${base} A`;
+      def.linkId = b.id;
+      b.linkId = def.id;
+      this.counter++;
+      this.cb.create(def, b);
+      this.close();
       return;
     }
     this.counter++;

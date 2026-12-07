@@ -56,7 +56,7 @@ export class StatisticsPanel {
     this.reference = null;
   }
 
-  update(s: SystemStatistics, dt: number): void {
+  update(s: SystemStatistics, dt: number, relativity = false): void {
     if (!this.reference) this.reference = s;
     const ref = this.reference;
     const set = (k: string, v: string) => setText(this.values[k], v);
@@ -81,11 +81,11 @@ export class StatisticsPanel {
     set('cy', formatNumber(s.centerOfMass.y, 6));
     set('cz', formatNumber(s.centerOfMass.z, 6));
     const warn = Number.isFinite(s.minDynamicalTime) && dt > 0.05 * s.minDynamicalTime;
-    setText(
-      this.warn,
-      warn
-        ? `⚠ Timestep (${formatDuration(dt)}) is large compared with the fastest dynamical time scale (~${formatDuration(s.minDynamicalTime)}). Reduce Δt in Settings for accurate close encounters.`
-        : '',
-    );
+    const notes: string[] = [];
+    if (warn)
+      notes.push(`⚠ Timestep (${formatDuration(dt)}) is large compared with the fastest dynamical time scale (~${formatDuration(s.minDynamicalTime)}). Reduce Δt in Settings for accurate close encounters.`);
+    if (relativity)
+      notes.push('Relativity is on: the energy shown is the Newtonian energy, which relativistic orbits do not conserve exactly, so a small drift is expected. Momentum is still conserved.');
+    setText(this.warn, notes.join(' '));
   }
 }

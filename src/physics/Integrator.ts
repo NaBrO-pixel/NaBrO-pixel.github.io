@@ -7,6 +7,7 @@ export interface IntegrableBody extends GravitatingBody {
 }
 
 let scratch = new Float64Array(0);
+let vScratch = new Float64Array(0);
 
 /**
  * One Velocity Verlet step of length dt.
@@ -20,7 +21,12 @@ let scratch = new Float64Array(0);
  * Velocity Verlet is second-order accurate, time-reversible and symplectic, so energy errors stay
  * bounded (oscillate) instead of drifting for orbital problems.
  */
-export function velocityVerletStep<T extends IntegrableBody>(bodies: readonly T[], dt: number, computeAcc: (bodies: readonly T[]) => void): void {
+export function velocityVerletStep<T extends IntegrableBody>(
+  bodies: readonly T[],
+  dt: number,
+  computeAcc: (bodies: readonly T[]) => void,
+  velocityDependent = false,
+): void {
   const n = bodies.length;
   if (scratch.length < n * 3) scratch = new Float64Array(Math.max(n * 3, 64));
   const halfDt2 = 0.5 * dt * dt;
@@ -42,7 +48,29 @@ export function velocityVerletStep<T extends IntegrableBody>(bodies: readonly T[
     p.y += v.y * dt + a.y * halfDt2;
     p.z += v.z * dt + a.z * halfDt2;
   }
-  computeAcc(bodies);
+  if (velocityDependent) {
+    // Forces that depend on velocity (relativistic terms) need v(t+dt) before it is known:
+    // evaluate them with the predicted velocity v(t) + a(t) dt, then restore v(t).
+    if (vScratch.length < n * 3) vScratch = new Float64Array(Math.max(n * 3, 64));
+    for (let i = 0; i < n; i++) {
+      const v = bodies[i].velocity;
+      const k = i * 3;
+      vScratch[k] = v.x;
+      vScratch[k + 1] = v.y;
+      vScratch[k + 2] = v.z;
+      v.x += scratch[k] * dt;
+      v.y += scratch[k + 1] * dt;
+      v.z += scratch[k + 2] * dt;
+    }
+    computeAcc(bodies);
+    for (let i = 0; i < n; i++) {
+      const v = bodies[i].velocity;
+      const k = i * 3;
+      v.x = vScratch[k];
+      v.y = vScratch[k + 1];
+      v.z = vScratch[k + 2];
+    }
+  } else computeAcc(bodies);
   const halfDt = 0.5 * dt;
   for (let i = 0; i < n; i++) {
     const b = bodies[i];

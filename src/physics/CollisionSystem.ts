@@ -178,6 +178,7 @@ export class CollisionSystem {
       for (let j = i + 1; j < n; j++) {
         const b = bodies[j];
         if (removed.has(b) || removed.has(a)) continue;
+        if (a.isWormhole || b.isWormhole) continue; // mouths transport bodies instead (see Simulation)
         const dx = b.position.x - a.position.x;
         const dy = b.position.y - a.position.y;
         const dz = b.position.z - a.position.z;

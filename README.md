@@ -21,10 +21,15 @@ paid services.
 - Configurable timestep Δt and softening length ε. Non-finite values are detected: the bad step is undone and the simulation pauses.
 - Collision modes **Pass through**, **Merge** (conserves mass, volume, momentum and centre of mass) and
   **Bounce** (impulse with configurable restitution). Collisions use the true radii, and each overlap is handled only once.
+- **Relativity (optional, Settings → Physics)**: adds the first post-Newtonian (1PN) correction of general relativity,
+  a_rel = GM/(c²r³)[(4GM/r − v²)r + 4(r·v)v] for every pair, shared so that total momentum is still conserved. Orbits then
+  precess: the tests reproduce Mercury's 43″ per century (42.999″ measured) and ~9° per orbit near a 4-million-solar-mass
+  black hole, within 1 % of 6πGM/(c²a(1−e²)). Each body also gets its own clock: v/c, the clock rate
+  dτ/dt = √(1 + 2Φ/c² − v²/c²) and the accumulated proper time τ are shown in its properties.
 - Statistics: total mass, kinetic/potential/mechanical energy, linear and angular momentum, centre of mass, and drift since the last change.
 
 **Bodies**
-- **+ CREATE BODY** panel with name, type (Planet/Star/Moon/Black Hole/Custom), colour, X/Y/Z position (m), mass (kg),
+- **+ CREATE BODY** panel with name, type (Planet/Star/Moon/Black Hole/Wormhole/Custom), colour, X/Y/Z position (m), mass (kg),
   volume (m³) and initial velocity (m/s). Density = m/V and radius = (3V/4π)^{1/3} update live.
   Inputs accept scientific notation (`5.972e24`, `1.5×10^11`) and are validated.
 - **Interactive placement**: choose the XY, XZ or YZ plane (at any offset), click in the viewport, see a
@@ -34,6 +39,10 @@ paid services.
   Anything that reaches the horizon is swallowed in every collision mode: mass and momentum are conserved and the
   horizon grows. Because horizons are tiny, capture uses the closest approach during each step, so fast bodies
   cannot skip past it. Black holes are drawn as a black core with an accretion disc and photon ring.
+- **Wormholes** (speculative): choosing *Wormhole* creates two linked mouths (the second at an "Exit mouth position").
+  A body whose centre passes through either throat comes out of the other mouth with the same velocity relative to the
+  mouth, travelling in the same direction. Mouths have mass and move under gravity, never collide with anything, are
+  joined on screen by a dashed line, and are deleted together. "Go to …" in a mouth's properties jumps to the other one.
 - Orbit helper: computes the circular-orbit velocity around any existing body.
 - **Speed |v| control** in the creation and edit forms: type a speed in m/s or use ×0.5 / ×0.9 / ×1.1 / ×2 / Stop; the velocity is rescaled and keeps its direction.
 - Select, rename, recolour, edit mass/volume/position/velocity (the simulation pauses for edits; resetting the
@@ -59,7 +68,8 @@ paid services.
 - Autosave to `localStorage`, with a recovery offer on the next visit. Named saves in the browser. JSON export and import
   with strict validation: imported files are only parsed as data, never executed.
 - Examples: Sun–Earth–Moon, inner solar system, binary star with planet, figure-eight three-body orbit,
-  inclined orbits, a black hole with stars (one of them is swallowed), and a 100-body disc.
+  inclined orbits, a black hole with stars (one of them is swallowed), a relativistic rosette orbit around a
+  supermassive black hole, a wormhole between Earth's and a Mars-like orbit, and a 100-body disc.
 
 **Interface**
 - Top bar (File / View / Settings / Help), a collapsible bodies list with search, a properties panel, a statistics
@@ -108,6 +118,8 @@ npm run test       # Vitest physics/unit tests
 | `Statistics.test.ts` | Energies, momentum, angular momentum, centre of mass, softened potential |
 | `BodyFactory.test.ts` | Scientific-notation parsing, density/radius, body at (1e8, 0, 0) (TEST 2), validation |
 | `BlackHole.test.ts` | Horizon radius 2GM/c², volume following mass, capture in every mode with conserved mass/momentum, swept capture, example run, save/load |
+| `Relativity.test.ts` | Mercury's 43″/century and strong-field precession vs 6πGM/(c²p), momentum conservation, exact Newtonian results with relativity off, clock rates (special and gravitational), proper time, rosette example |
+| `Wormhole.test.ts` | Transport with relative velocity kept, swept detection, no collisions, unlinked mouths inert, save/load and broken links, RESET, example jump from 1 AU to ~1.6 AU |
 | `SaveManager.test.ts` | Save/load round trip of all properties and settings (TEST 10), localStorage slots, rejecting malformed or malicious files |
 
 Manual checks in the browser:
@@ -168,8 +180,15 @@ tests/                    Vitest unit tests
   fixed Δt needs Δt to be small compared with the fastest orbit. The statistics panel warns when Δt looks too large.
 - **Trajectories** are in the inertial frame (a followed body's trail is not drawn relative to it). Points are stored
   when the direction of motion has turned by 0.5°, and at least every 100 steps.
-- **Black holes** use the same Newtonian gravity as everything else: no relativity (no light bending, time dilation,
-  precession or gravitational waves) and no tidal disruption; a star touching the horizon is swallowed whole.
+- **Relativity** is 1PN only: no light bending or lensing, no gravitational waves or inspiral, no higher orders, and
+  the per-pair terms omit corrections of order m₁m₂/(m₁+m₂)². It is accurate while v ≪ c and r ≫ GM/c²; very close
+  to a black hole (where speeds approach c) it is only qualitative. The velocity-dependent force is integrated with a
+  predicted velocity, so that step is no longer exactly symplectic. Off by default, so plain Newtonian runs are unchanged.
+- **Wormholes** are not established physics: general relativity has wormhole solutions, but none is known to exist or
+  to be traversable. The jump is a game mechanic: it conserves neither momentum nor energy, and a body's trail
+  restarts at the exit.
+- **Black holes** use the same gravity as everything else (Newtonian, plus 1PN when Relativity is on): no light
+  bending or gravitational waves, and no tidal disruption; a star touching the horizon is swallowed whole.
   The disc and photon ring are decoration only.
 - **Merging** gives the new body the name and colour of the heavier body, and the trails of the original bodies are removed.
 - Bodies added at t > 0 use their state at creation as their initial condition for RESET.
