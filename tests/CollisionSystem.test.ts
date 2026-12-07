@@ -13,7 +13,8 @@ describe('Collision system', () => {
   it('detects overlap using the real radii from volume', () => {
     const v = 4188.79; // r ~ 10 m
     const a = body(1, { x: 0, y: 0, z: 0 }, undefined, v);
-    const b = body(1, { x: 19.9, y: 0, z: 0 }, undefined, v);
+    // merging needs a 17 % cross-section overlap: 14.40 m apart for two 10 m bodies
+    const b = body(1, { x: 14.3, y: 0, z: 0 }, undefined, v);
     const c = body(1, { x: 100, y: 0, z: 0 }, undefined, v);
     expect(a.radius).toBeCloseTo(10, 3);
     const cs = new CollisionSystem();

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Simulation } from '../src/physics/Simulation';
 import { computeAccelerations } from '../src/physics/GravityEngine';
-import { COLLISION_MODES, DEFAULT_COLLISION_MODE, type MergeEvent } from '../src/physics/CollisionSystem';
+import { COLLISION_MODES, DEFAULT_COLLISION_MODE, MERGE_OVERLAP_FRACTION, mergeSeparation, overlapArea, type MergeEvent } from '../src/physics/CollisionSystem';
 import { assessCollision, disruptionThreshold, gendaCriticalRatio, interactingFraction, largestRemnantFraction } from '../src/physics/CollisionOutcomes';
 import { G } from '../src/physics/constants';
 import { CelestialBody, type BodyDefinition } from '../src/objects/CelestialBody';
@@ -264,5 +264,78 @@ describe('Collision outcome scaling laws (Kokubo & Genda 2010; Leinhardt & Stewa
     expect(pa.largestRemnantMass).toBeGreaterThan(EARTH_MASS); // the target grows…
     expect(pa.largestRemnantMass).toBeLessThan(1.1 * EARTH_MASS); // …but does not keep everything
     expect(at(3).outcome).toBe('erosion');
+  });
+});
+
+describe('Merging needs a 17 % overlap of the cross-sections', () => {
+  it('lens area: 0 when touching, the whole smaller disc when inside, exact for equal circles', () => {
+    expect(MERGE_OVERLAP_FRACTION).toBe(0.17);
+    expect(overlapArea(3, 2, 5)).toBe(0);
+    expect(overlapArea(3, 2, 0.5)).toBeCloseTo(Math.PI * 4, 12);
+    // equal circles: A = 2r²acos(x) − 2r²x√(1 − x²), x = d/(2r)
+    const r = 10, d = 12, x = d / (2 * r);
+    expect(overlapArea(r, r, d)).toBeCloseTo(2 * r * r * Math.acos(x) - 2 * r * r * x * Math.sqrt(1 - x * x), 9);
+  });
+
+  it('merge separation: overlap exactly 17 % of the smaller cross-section; 14.40 m for two 10 m bodies', () => {
+    expect(mergeSeparation(10, 10)).toBeCloseTo(14.40428, 4);
+    for (const [r1, r2] of [[10, 10], [1, 5], [6.4e6, 3.4e6], [7e8, 6.4e6]]) {
+      const d = mergeSeparation(r1, r2);
+      const rs = Math.min(r1, r2);
+      expect(overlapArea(r1, r2, d) / (Math.PI * rs * rs)).toBeCloseTo(0.17, 9);
+      expect(d).toBeLessThan(r1 + r2);
+      expect(d).toBeGreaterThan(Math.abs(r1 - r2));
+    }
+  });
+
+  it('head-on: bodies that only touch do not merge; they merge exactly at the 17 % separation', () => {
+    // two Earths approaching slowly (no gravity in the way: G tiny), one step at a time
+    const sim = new Simulation({ dt: 1, G: 1e-30 });
+    sim.addBody(planet(EARTH_MASS, R_EARTH, { x: -R_EARTH - 100, y: 0, z: 0 }, { x: 50, y: 0, z: 0 }, { id: 'a' }));
+    sim.addBody(planet(EARTH_MASS, R_EARTH, { x: R_EARTH + 100, y: 0, z: 0 }, { x: -50, y: 0, z: 0 }, { id: 'b' }));
+    let mergedAtSep = -1;
+    let sep = 0;
+    sim.onMerge = () => (mergedAtSep = sep);
+    let touched = false;
+    while (sim.bodies.length > 1 && sim.time < 1e6) {
+      const [a, b] = sim.bodies;
+      sep = b.position.x - a.position.x;
+      if (sep < 2 * R_EARTH) touched = true;
+      sim.step();
+    }
+    expect(touched).toBe(true); // they overlapped without merging first…
+    // …and merged within the step in which the separation crossed the threshold (100 m/s closing)
+    const dStar = mergeSeparation(R_EARTH, R_EARTH);
+    expect(mergedAtSep).toBeGreaterThan(dStar);
+    expect(mergedAtSep - dStar).toBeLessThanOrEqual(100 + 1e-6);
+  });
+
+  it('a grazing pass whose overlap never reaches 17 % does not merge; a slightly deeper one does', () => {
+    const run = (offset: number) => {
+      const sim = new Simulation({ dt: 1, G: 1e-30 });
+      sim.addBody(planet(EARTH_MASS, R_EARTH, { x: -5e7, y: 0, z: 0 }, { x: 2e4, y: 0, z: 0 }));
+      sim.addBody(planet(EARTH_MASS, R_EARTH, { x: 5e7, y: offset, z: 0 }, { x: -2e4, y: 0, z: 0 }));
+      while (sim.time < 5000 && sim.bodies.length > 1) sim.step();
+      return sim.bodies.length;
+    };
+    const dStar = mergeSeparation(R_EARTH, R_EARTH);
+    expect(run(1.9 * R_EARTH)).toBe(2); // touches (1.9R < 2R) but overlaps < 17 %
+    expect(run(dStar * 1.01)).toBe(2);
+    expect(run(dStar * 0.99)).toBe(1);
+  });
+
+  it('a small body hitting a big one merges when 17 % of the small body\'s cross-section is covered', () => {
+    const rs = 1e6, rl = 6e7;
+    const d = mergeSeparation(rl, rs);
+    expect(d).toBeGreaterThan(rl); // its centre is still outside the big body
+    expect(overlapArea(rl, rs, d) / (Math.PI * rs * rs)).toBeCloseTo(0.17, 9);
+  });
+
+  it('high speed: the 17 % rule is still continuous (no tunnelling at 2000 km/s, ~15 diameters per step)', () => {
+    const sim = new Simulation({ dt: 100 });
+    sim.addBody(planet(EARTH_MASS, R_EARTH, { x: -3e7, y: 0, z: 0 }, { x: 1e6, y: 0, z: 0 }));
+    sim.addBody(planet(EARTH_MASS, R_EARTH, { x: 3e7, y: 0.5 * mergeSeparation(R_EARTH, R_EARTH), z: 0 }, { x: -1e6, y: 0, z: 0 }));
+    sim.step();
+    expect(sim.bodies).toHaveLength(1);
   });
 });

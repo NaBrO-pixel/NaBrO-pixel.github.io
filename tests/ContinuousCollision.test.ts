@@ -77,7 +77,7 @@ describe('Continuous collision detection', () => {
 
   it('an off-axis pass that misses (impact parameter > R) is not a collision, in any direction', () => {
     for (const dir of [{ x: 1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 1 }, { x: 0.6, y: 0, z: -0.8 }]) {
-      const sim = kinematic('merge');
+      const sim = kinematic('bounce');
       const v = { x: dir.x * 1000, y: dir.y * 1000, z: dir.z * 1000 };
       // offset perpendicular to the motion by 20.5 m (> 20 m combined radius)
       const perp = dir.x !== 0 || dir.z !== 0 ? { x: -dir.z, y: 0, z: dir.x } : { x: 1, y: 0, z: 0 };
@@ -85,12 +85,23 @@ describe('Continuous collision detection', () => {
       sim.addBody(def(1, { x: 20.5 * perp.x, y: 20.5 * perp.y, z: 20.5 * perp.z }, undefined, R10));
       sim.step();
       expect(sim.bodies.length).toBe(2);
-      // …and 19.5 m does collide
-      const hit = kinematic('merge');
+      expect(sim.bodies.every((b) => b.velocity.x === v.x || b.velocity.x === 0)).toBe(true);
+      // …and 19.5 m does collide (bounce: any touch)
+      const hit = kinematic('bounce');
       hit.addBody(def(1, { x: -5000 * dir.x, y: -5000 * dir.y, z: -5000 * dir.z }, v, R10));
       hit.addBody(def(1, { x: 19.5 * perp.x, y: 19.5 * perp.y, z: 19.5 * perp.z }, undefined, R10));
+      const v0 = { ...hit.bodies[1].velocity };
       hit.step();
-      expect(hit.bodies.length).toBe(1);
+      expect(hit.bodies[1].velocity).not.toEqual(v0);
+      // merge needs the cross-sections to overlap by 17 % (centres 14.40 m apart for two 10 m bodies):
+      // a pass 14.9 m off-centre overlaps but less than that and does not merge; 13.9 m merges
+      for (const [off, n] of [[14.9, 2], [13.9, 1]] as const) {
+        const m = kinematic('merge');
+        m.addBody(def(1, { x: -5000 * dir.x, y: -5000 * dir.y, z: -5000 * dir.z }, v, R10));
+        m.addBody(def(1, { x: off * perp.x, y: off * perp.y, z: off * perp.z }, undefined, R10));
+        m.step();
+        expect(m.bodies.length).toBe(n);
+      }
     }
   });
 

@@ -118,11 +118,13 @@ export function assessCollision(a: CelestialBody, b: CelestialBody, relPos: { x:
   const Rt = t.radius, Rp = p.radius;
   const v = Math.hypot(relVel.x, relVel.y, relVel.z);
   const r = Math.hypot(relPos.x, relPos.y, relPos.z);
-  // b = sin θ = |r × v| / (|r||v|), θ the angle between the line of centres and the velocity
+  // b = sin θ at first touch = (perpendicular offset of the paths) / (R_t + R_p); the offset
+  // |r × v|/|v| is the same anywhere along the (straight) relative path, so this holds whether the
+  // state given is at first touch or later (merge mode merges at a 17 % overlap, after the touch).
   const cx = relPos.y * relVel.z - relPos.z * relVel.y;
   const cy = relPos.z * relVel.x - relPos.x * relVel.z;
   const cz = relPos.x * relVel.y - relPos.y * relVel.x;
-  const bImp = r > 0 && v > 0 ? Math.min(1, Math.hypot(cx, cy, cz) / (r * v)) : 0;
+  const bImp = r > 0 && v > 0 ? Math.min(1, Math.hypot(cx, cy, cz) / (v * Math.max(Rt + Rp, 1e-300))) : 0;
   const vesc = Math.sqrt((2 * G * M) / Math.max(Rt + Rp, 1e-300));
   const Gamma = (Mt - Mp) / M;
   const vcr = gendaCriticalRatio(Gamma, bImp) * vesc;

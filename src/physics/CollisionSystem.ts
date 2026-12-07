@@ -15,7 +15,7 @@ export const COLLISION_MODE_LABELS: Record<CollisionMode, string> = {
   pass: 'Pass through (experimental)',
 };
 export const COLLISION_MODE_HINT =
-  'Merge: bodies that touch combine into one, conserving mass, momentum, volume and the centre of mass; the likely real outcome (merger, partial accretion, hit-and-run, erosion or disruption) is assessed with published impact scaling laws and reported. ' +
+  'Merge: two bodies combine into one once their cross-sections overlap by at least 17 % of the smaller body\u2019s cross-sectional area (seen side-on), conserving mass, momentum, volume and the centre of mass; the likely real outcome (merger, partial accretion, hit-and-run, erosion or disruption) is assessed with published impact scaling laws and reported. ' +
   'Bounce is a simplified experimental mode: rigid spheres exchange an impulse set by the restitution, which planets and stars do not do. ' +
   'Pass through is experimental: bodies overlap freely. Black holes swallow what reaches them in every mode.';
 
@@ -277,10 +277,54 @@ function impulse(a: CelestialBody, b: CelestialBody, n: { x: number; y: number; 
  *
  * `dt` is the step length: a bounced body moves on with its new velocity for the rest of the step.
  */
-/** Distance at which a pair is captured: touching radii, or for a black hole the plunge radius. */
-function contactRadius(a: CelestialBody, b: CelestialBody, plunge?: { G: number; c: number }): number {
+/**
+ * Merge mode: two bodies merge once their cross-sections overlap by at least this fraction of the
+ * smaller body's cross-sectional area πr².
+ */
+export const MERGE_OVERLAP_FRACTION = 0.17;
+
+/**
+ * Area of overlap (lens) of two circles of radii r1 and r2 whose centres are d apart: the overlap
+ * of the bodies' cross-sections in the plane through both centres (seen side-on).
+ */
+export function overlapArea(r1: number, r2: number, d: number): number {
+  if (d >= r1 + r2) return 0;
+  const rs = Math.min(r1, r2), rl = Math.max(r1, r2);
+  if (d <= rl - rs) return Math.PI * rs * rs; // the smaller disc lies inside the larger
+  const a1 = r1 * r1 * Math.acos(Math.min(1, Math.max(-1, (d * d + r1 * r1 - r2 * r2) / (2 * d * r1))));
+  const a2 = r2 * r2 * Math.acos(Math.min(1, Math.max(-1, (d * d + r2 * r2 - r1 * r1) / (2 * d * r2))));
+  const k = (-d + r1 + r2) * (d + r1 - r2) * (d - r1 + r2) * (d + r1 + r2);
+  return a1 + a2 - 0.5 * Math.sqrt(Math.max(0, k));
+}
+
+/**
+ * Centre separation at which the side-on overlap of the cross-sections reaches `fraction` of the
+ * smaller body's cross-section πr². The overlap grows monotonically as the bodies approach, from 0 at
+ * r1 + r2 to all of the smaller disc at |r1 − r2|, so the root is found by bisection (deterministic).
+ */
+export function mergeSeparation(r1: number, r2: number, fraction = MERGE_OVERLAP_FRACTION): number {
+  const rs = Math.min(r1, r2), rl = Math.max(r1, r2);
+  if (!(rs > 0)) return rl; // a point body merges when its centre enters the other body
+  if (fraction <= 0) return r1 + r2;
+  if (fraction >= 1) return rl - rs;
+  const target = fraction * Math.PI * rs * rs;
+  let lo = rl - rs, hi = rl + rs; // overlap(lo) = πrs² ≥ target ≥ 0 = overlap(hi)
+  for (let i = 0; i < 64; i++) {
+    const mid = 0.5 * (lo + hi);
+    if (overlapArea(rs, rl, mid) >= target) lo = mid;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/**
+ * Distance at which a pair interacts: touching radii (bounce), the 17 % cross-section overlap (merge),
+ * or for a black hole the horizon / relativistic plunge radius.
+ */
+function contactRadius(a: CelestialBody, b: CelestialBody, plunge?: { G: number; c: number }, mode: CollisionMode = 'bounce'): number {
   const R = a.radius + b.radius;
-  if (!plunge || !(a.isBlackHole || b.isBlackHole)) return R;
+  if (!(a.isBlackHole || b.isBlackHole)) return mode === 'merge' ? mergeSeparation(a.radius, b.radius) : R;
+  if (!plunge) return R;
   const r = { x: b.position.x - a.position.x, y: b.position.y - a.position.y, z: b.position.z - a.position.z };
   const v = { x: b.velocity.x - a.velocity.x, y: b.velocity.y - a.velocity.y, z: b.velocity.z - a.velocity.z };
   return Math.max(R, plungeRadius(a.mass + b.mass, r, v, plunge.G, plunge.c));
@@ -323,7 +367,10 @@ export class CollisionSystem {
       const sa = segs[i], sb = segs[j];
       if (!sa.alive || !sb.alive || !relevant(sa.body, sb.body)) return;
       if (bouncedThisStep.has(pairKey(sa.body, sb.body))) return;
-      const t = firstContact(sa, sb, contactRadius(sa.body, sb.body, plunge));
+      const R = sa.body.radius + sb.body.radius;
+      let t = firstContact(sa, sb, R);
+      // merging needs more than a touch: find when the overlap reaches 17 % (or the black hole captures)
+      if (t >= 0 || sa.body.isBlackHole || sb.body.isBlackHole) t = firstContact(sa, sb, contactRadius(sa.body, sb.body, plunge, mode));
       if (t >= 0) cand.push([t, i, j]);
     };
     for (let i = 0; i < segs.length; i++) for (let j = i + 1; j < segs.length; j++) testPair(i, j);

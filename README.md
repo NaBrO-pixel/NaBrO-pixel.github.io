@@ -19,8 +19,11 @@ paid services.
   G = 6.67430 × 10⁻¹¹ m³ kg⁻¹ s⁻². Every body pulls on every other body; there is no fixed central star.
 - **Velocity Verlet** integration with a **fixed timestep and accumulator**, so results do not depend on the frame rate.
 - Configurable timestep Δt and softening length ε. Non-finite values are detected: the bad step is undone and the simulation pauses.
-- Collisions default to **Merge**, the realistic mode for planets and stars: two bodies that touch become one body
-  (the heavier one's name, type and colour; a black hole always survives), conserving mass, volume, linear momentum and
+- Collisions default to **Merge**, the realistic mode for planets and stars: two bodies become one body once their
+  cross-sections overlap by at least **17 %** of the smaller body's cross-sectional area πr² (the lens-shaped overlap
+  of the two discs seen side-on, in the plane through both centres, which is the view showing the least overlap; for
+  two equal bodies of radius r this is at a centre separation of 1.44r). Bodies that only graze each other pass on. The merged body
+  takes the heavier one's name, type and colour (a black hole always survives), conserving mass, volume, linear momentum and
   the centre of mass, and its gravity is recomputed in the same step. **Bounce** (impulse with configurable
   restitution) is a simplified experimental mode, since planets and stars do not bounce like rigid spheres, and
   **Pass through** an experimental option; saves that do not name a mode get Merge. Collisions use the true physical radii (never the enlarged
@@ -178,7 +181,7 @@ npm run test       # Vitest physics/unit tests
 | `GravityEngine.test.ts` | G, a = Gm/r², 3D components, Newton's third law, softening, coincident bodies |
 | `Integrator.test.ts` | Verlet stages, two-body attraction (TEST 3), circular (TEST 4), elliptical (TEST 5) and inclined (TEST 6) orbits, three-body (TEST 7), conservation (TEST 11), time reversibility, frame-rate independence, STEP, pause/resume (TEST 8), reset (TEST 9), instability handling |
 | `CollisionSystem.test.ts` | Pass-through, merge, bounce, restitution, no repeated processing, in-simulation merge and bounce (TEST 13) |
-| `CollisionOutcomes.test.ts` | Merge by default (settings, engine, saves without a mode); similar planets, small planet into a giant, two stars, a 2000 km/s collision crossing 15 diameters per step, an off-centre (grazing) impact, a three-body merger sequence: mass, volume, momentum and centre of mass conserved, originals removed, gravity recomputed at once, deterministic; Kokubo–Genda merging speed, LS12 disruption threshold and largest remnant, the Moon-forming impact, regime sequence with impact speed and angle |
+| `CollisionOutcomes.test.ts` | 17 % overlap rule (lens area, merge separation, touching-but-not-merging head-on, grazing passes just above and below the threshold, small body into a big one, 2000 km/s without tunnelling); merge by default (settings, engine, saves without a mode); similar planets, small planet into a giant, two stars, a 2000 km/s collision crossing 15 diameters per step, an off-centre (grazing) impact, a three-body merger sequence: mass, volume, momentum and centre of mass conserved, originals removed, gravity recomputed at once, deterministic; Kokubo–Genda merging speed, LS12 disruption threshold and largest remnant, the Moon-forming impact, regime sequence with impact speed and angle |
 | `ContinuousCollision.test.ts` | Bodies crossing within one step (merge, bounce, pass), exact off-axis 3D elastic bounce with no overlap, misses vs hits in every direction, 3000 km/s and 1 mm/s collisions, Newton's cradle and double merge within one step, single bounce event, momentum with gravity, black-hole capture in every mode, physical (not on-screen) radius, determinism, close-flyby energy with and without substepping, one substep for normal systems, render interpolation |
 | `Statistics.test.ts` | Energies, momentum, angular momentum, centre of mass, softened potential |
 | `BodyFactory.test.ts` | Scientific-notation parsing, density/radius, body at (1e8, 0, 0) (TEST 2), validation |
@@ -252,6 +255,9 @@ tests/                    Vitest unit tests
   close encounters). After a bounce a body moves on in a straight line for the rest of that step, without gravity.
   A body goes through at most one wormhole mouth per step. Bodies left resting in contact by inelastic bounces are
   kept apart but do not model friction or rolling.
+- **The 17 % merge threshold** is a fixed geometric rule, not a physical model: in merge mode, bodies whose
+  cross-sections overlap by less than that pass through each other untouched (a real grazing impact would at least
+  exchange momentum and mass), and two bodies already overlapping by 17 % or more merge immediately.
 - **Collision outcomes** other than a merger (partial accretion, hit-and-run, erosion, disruption) are predicted and
   reported but resolved as complete mergers: no fragments, no escaping projectile. The scaling laws were fitted to
   rocky and icy bodies (c* = 1.9, μ̄ = 0.36, bulk density ρ₁ = 1000 kg/m³) and carry their own uncertainty (the
