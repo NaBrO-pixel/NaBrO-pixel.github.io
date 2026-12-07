@@ -1,10 +1,23 @@
 import { CelestialBody, type BodyDefinition, type BodyType, radiusFromVolume } from '../objects/CelestialBody';
 import { cloneDefinition } from '../objects/BodyFactory';
 import { C_LIGHT, G as G_CONST } from './constants';
-import { addPostNewtonianAccelerations, addRadiationReaction, clockRate, computeAccelerations, potentialAt, type GwSource } from './GravityEngine';
+import { addPostNewtonianAccelerations, addRadiationReaction, clockRate, computeAccelerations, potentialAt, ringdownMode, strainOnZAxis, type GwSource } from './GravityEngine';
 import { velocityVerletStep } from './Integrator';
 import { CollisionSystem, closestApproachSq, type CollisionMode, type MergeEvent } from './CollisionSystem';
 import { cloneVec, isFiniteVec, type Vec3 } from './vector';
+
+export interface Ringdown {
+  start: number;
+  bodyId: string;
+  name: string;
+  /** Wave frequency (Hz) and damping time (s) of the remnant's fundamental quadrupole mode. */
+  frequency: number;
+  tau: number;
+  /** Strain × distance (m) at the start, initial phase, and rotation sense of the waves. */
+  amplitude: number;
+  phase: number;
+  sense: number;
+}
 
 export interface SimulationParams {
   /** Gravitational constant (m^3 kg^-1 s^-2). Fixed to CODATA value by default. */
@@ -80,6 +93,8 @@ export class Simulation {
   gwPower = 0;
   radiatedEnergy = 0;
   gwSource: (GwSource & { a: CelestialBody; b: CelestialBody }) | null = null;
+  /** Ringdown of the black hole formed by the last black-hole merger (with gravitational waves on). */
+  gwRingdown: Ringdown | null = null;
 
   private collisions = new CollisionSystem();
   private accDirty = true;
@@ -101,6 +116,7 @@ export class Simulation {
     if (p.gravitationalWaves === false) {
       this.gwPower = 0;
       this.gwSource = null;
+      this.gwRingdown = null;
     }
     if (p.collisionMode !== undefined) this.collisions.reset();
   }
@@ -203,10 +219,70 @@ export class Simulation {
     this.resetGw();
   }
 
+  /**
+   * Two black holes merging with gravitational waves on: the remnant is lighter than the sum of the
+   * two by the orbit's binding energy / c² (the energy radiated as the pair spiralled in from far
+   * away), and it rings down at its quasi-normal-mode frequency.
+   */
+  private blackHoleMerger(m: MergeEvent): void {
+    const [a, b] = m.removed;
+    if (!a.isBlackHole || !b.isBlackHole) return;
+    const { G } = this.params;
+    const c2 = C_LIGHT * C_LIGHT;
+    const mu = (a.mass * b.mass) / (a.mass + b.mass);
+    const rx = b.position.x - a.position.x, ry = b.position.y - a.position.y, rz = b.position.z - a.position.z;
+    const r = Math.sqrt(rx * rx + ry * ry + rz * rz);
+    const vx = b.velocity.x - a.velocity.x, vy = b.velocity.y - a.velocity.y, vz = b.velocity.z - a.velocity.z;
+    const orbitalEnergy = 0.5 * mu * (vx * vx + vy * vy + vz * vz) - (G * a.mass * b.mass) / r;
+    // never more than a third of the mass (the horizons cannot shrink the remnant below that in GR)
+    const deficit = r > 0 && orbitalEnergy < 0 ? Math.min(-orbitalEnergy / c2, (a.mass + b.mass) / 3) : 0;
+    m.bindingMass = deficit;
+    m.created.mass -= deficit;
+    m.created.setVolume(m.created.volume); // horizon follows the new mass
+    // ringdown starts from the strain the pair was producing at the moment of contact
+    const h = strainOnZAxis([a, b], G, C_LIGHT, 1);
+    const lz = rx * vy - ry * vx;
+    this.gwRingdown = {
+      start: this.time,
+      bodyId: m.created.id,
+      name: m.created.name,
+      ...ringdownMode(m.created.mass, G, C_LIGHT),
+      amplitude: Math.hypot(h.plus, h.cross),
+      phase: Math.atan2(h.cross * (lz >= 0 ? 1 : -1), h.plus),
+      sense: lz >= 0 ? 1 : -1,
+    };
+  }
+
+  /**
+   * Strain (h₊, h×) seen by an observer on the +Z axis at distance D: the quadrupole formula for all
+   * bodies, plus the ringdown of the latest black-hole merger while it lasts.
+   */
+  strainOnZ(D: number): { plus: number; cross: number } {
+    const h = strainOnZAxis(this.bodies, this.params.G, C_LIGHT, D);
+    const rd = this.gwRingdown;
+    if (rd) {
+      const t = this.time - rd.start;
+      if (t >= 0 && t < 8 * rd.tau) {
+        const env = (rd.amplitude / D) * Math.exp(-t / rd.tau);
+        const ph = 2 * Math.PI * rd.frequency * t;
+        h.plus += env * Math.cos(rd.sense * ph + rd.phase);
+        h.cross += env * rd.sense * Math.sin(rd.sense * ph + rd.phase);
+      }
+    }
+    return h;
+  }
+
+  /** True while the ringdown of the last merger is still audible (8 damping times: down to 3 × 10⁻⁴). */
+  get ringingDown(): boolean {
+    const rd = this.gwRingdown;
+    return !!rd && this.time - rd.start < 8 * rd.tau;
+  }
+
   private resetGw(): void {
     this.gwPower = 0;
     this.radiatedEnergy = 0;
     this.gwSource = null;
+    this.gwRingdown = null;
   }
 
   markDirty(): void {
@@ -292,6 +368,7 @@ export class Simulation {
     const res = this.collisions.process(this.bodies, this.params.collisionMode, this.params.restitution);
     if (res.merges.length > 0) {
       this.bodies = res.bodies;
+      if (this.params.gravitationalWaves) for (const m of res.merges) this.blackHoleMerger(m);
       for (const m of res.merges) this.onMerge?.(m);
     }
     const teleported = this.processWormholes();

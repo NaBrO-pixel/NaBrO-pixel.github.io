@@ -31,7 +31,11 @@ paid services.
   shrinks at the textbook rate, and a 36 + 29 M☉ binary (like GW150914) merges at the predicted time (within 1 %),
   radiating about 3 M☉c². The *gravitational-wave monitor* (View menu) plots the strain h₊ a detector 100 Mpc away on
   the +Z axis would record (the chirp), with wave frequency, peak strain, radiated power and total energy radiated.
-  In the viewport, rings expand at the speed of light from the strongest radiating pair, one per wave period.
+  In the viewport, rings expand at the speed of light from the strongest radiating pair, one per wave period
+  (zoom out to see them: the wavelength is many times the orbit). When two black holes merge, the remnant is lighter
+  than the pair by the orbit's binding energy / c² (36 + 29 M☉ gives 60.8 M☉; GW150914 gave 62 M☉), and the monitor
+  shows its **ringdown**: the fundamental quasi-normal mode of a non-rotating black hole (~200 Hz, τ ≈ 3.4 ms here),
+  starting from the inspiral's last amplitude and phase. The chart then keeps the whole chirp–merger–ringdown on screen.
 - Statistics: total mass, kinetic/potential/mechanical energy, linear and angular momentum, centre of mass, and drift since the last change.
 
 **Bodies**
@@ -125,7 +129,7 @@ npm run test       # Vitest physics/unit tests
 | `BodyFactory.test.ts` | Scientific-notation parsing, density/radius, body at (1e8, 0, 0) (TEST 2), validation |
 | `BlackHole.test.ts` | Horizon radius 2GM/c², volume following mass, capture in every mode with conserved mass/momentum, swept capture, example run, save/load |
 | `Relativity.test.ts` | Mercury's 43″/century and strong-field precession vs 6πGM/(c²p), momentum conservation, exact Newtonian results with relativity off, clock rates (special and gravitational), proper time, rosette example |
-| `GravitationalWaves.test.ts` | Peters power, da/dt, merger time vs (5/256)c⁵a⁴/(G³m₁m₂M), energy balance, momentum conservation, strain amplitude and phase, off by default, save/load, merger example |
+| `GravitationalWaves.test.ts` | Peters power, da/dt, merger time vs (5/256)c⁵a⁴/(G³m₁m₂M), energy balance, momentum conservation, strain amplitude and phase, remnant mass, ringdown mode (frequency, damping, continuity), off by default, save/load, merger example |
 | `Wormhole.test.ts` | Transport with relative velocity kept, swept detection, no collisions, unlinked mouths inert, save/load and broken links, RESET, example jump from 1 AU to ~1.6 AU |
 | `SaveManager.test.ts` | Save/load round trip of all properties and settings (TEST 10), localStorage slots, rejecting malformed or malicious files |
 
@@ -192,8 +196,10 @@ tests/                    Vitest unit tests
   to a black hole (where speeds approach c) it is only qualitative. The velocity-dependent force is integrated with a
   predicted velocity, so that step is no longer exactly symplectic. Off by default, so plain Newtonian runs are unchanged.
 - **Gravitational waves** use the leading-order (2.5PN) radiation reaction and quadrupole strain only. The merger is
-  the moment the horizons touch: there is no plunge or ringdown waveform, and the radiated energy is not subtracted
-  from the remnant's mass. With Relativity on as well, an inspiral is right until the last few orbits, but the final
+  the moment the horizons touch, with no plunge phase. The ringdown is the non-rotating (Schwarzschild) mode, although
+  real remnants spin (GW150914's rings at ~250 Hz), and it only appears in the strain chart; the remnant gets no recoil
+  kick. The remnant's mass deficit is the Newtonian binding energy at contact, which includes the binding the pair
+  already had at t = 0, so it is slightly more than the energy radiated during the run. With Relativity on as well, an inspiral is right until the last few orbits, but the final
   plunge (below ~4GM/c²) is not reliable and can fling the bodies apart. The strain is computed for one observer on the
   +Z axis, and the radiation is not delayed by the travel time to the observer. Off by default.
 - **Wormholes** are not established physics: general relativity has wormhole solutions, but none is known to exist or

@@ -274,3 +274,13 @@ export function strainOnZAxis(bodies: readonly MovingGravitatingBody[], G: numbe
   const k = G / (c * c * c * c * D);
   return { plus: k * (ixx - iyy), cross: 2 * k * ixy };
 }
+
+/**
+ * Fundamental (l = m = 2) quasi-normal mode of a non-rotating black hole of mass M:
+ * Mω = 0.37367 − 0.08896 i in units G = c = 1 (Leaver 1985). Returns the gravitational-wave
+ * frequency f = ω_R / 2π (Hz) and the damping time τ = 1/ω_I (s).
+ */
+export function ringdownMode(M: number, G: number, c: number): { frequency: number; tau: number } {
+  const tM = (G * M) / (c * c * c);
+  return { frequency: 0.37367 / (2 * Math.PI * tM), tau: tM / 0.08896 };
+}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Simulation } from '../src/physics/Simulation';
-import { addRadiationReaction, strainOnZAxis } from '../src/physics/GravityEngine';
+import { addRadiationReaction, ringdownMode, strainOnZAxis } from '../src/physics/GravityEngine';
 import { C_LIGHT as c, G } from '../src/physics/constants';
 import { blackHoleVolume } from '../src/objects/CelestialBody';
 import { EXAMPLES } from '../src/storage/examples';
@@ -72,9 +72,76 @@ describe('Gravitational waves (2.5PN radiation reaction)', () => {
     expect(mergedAt / T).toBeLessThan(1.01);
     expect(sim.bodies.length).toBe(1);
     expect(sim.bodies[0].type).toBe('blackhole');
+    // the remnant is lighter by the binding energy / c² (GW150914: 62 M☉ from 36 + 29)
+    const remnant = sim.bodies[0].mass / SUN;
+    expect(remnant).toBeGreaterThan(60);
+    expect(remnant).toBeLessThan(62.5);
+    expect(sim.bodies[0].radius).toBeCloseTo((2 * G * sim.bodies[0].mass) / (c * c), -1);
     // a few solar masses of energy are radiated (GW150914: about 3 M☉c²)
     expect(sim.radiatedEnergy / (SUN * c * c)).toBeGreaterThan(2);
     expect(sim.radiatedEnergy / (SUN * c * c)).toBeLessThan(5);
+  });
+
+  it('the remnant rings down at its quasi-normal mode, continuing the inspiral waveform', () => {
+    // Schwarzschild l = m = 2 mode: f ≈ 1.207 kHz and τ ≈ 0.554 ms for 10 M☉, scaling as 1/M
+    const q = ringdownMode(10 * SUN, G, c);
+    expect(q.frequency).toBeGreaterThan(1195);
+    expect(q.frequency).toBeLessThan(1220);
+    expect(q.tau * 1e3).toBeCloseTo(0.554, 2);
+    const sim = binary(2e6);
+    const D = 3.0857e24;
+    let before = { plus: 0, cross: 0 };
+    let prev = { plus: 0, cross: 0 };
+    let merged = false;
+    sim.onMerge = () => (merged = true);
+    while (!merged && sim.time < 6) {
+      prev = before;
+      before = sim.strainOnZ(D);
+      sim.step();
+    }
+    expect(merged).toBe(true);
+    const rd = sim.gwRingdown!;
+    expect(rd).not.toBeNull();
+    const f = ringdownMode(sim.bodies[0].mass, G, c).frequency;
+    expect(rd.frequency).toBeCloseTo(f, 6);
+    expect(f).toBeGreaterThan(180); // ~200 Hz for a 61 M☉ remnant
+    expect(f).toBeLessThan(220);
+    // the waveform is continuous: amplitude at the start of the ringdown ≈ last inspiral amplitude
+    const h0 = sim.strainOnZ(D);
+    const amp = (h: { plus: number; cross: number }) => Math.hypot(h.plus, h.cross);
+    expect(amp(h0) / amp(before)).toBeGreaterThan(0.8);
+    expect(amp(h0) / amp(before)).toBeLessThan(1.25);
+    // and keeps turning the same way (polarisation angle advancing in the same sense)
+    const ang = (h: { plus: number; cross: number }) => Math.atan2(h.cross, h.plus);
+    const wrap = (d: number) => Math.atan2(Math.sin(d), Math.cos(d));
+    const inspiralTurn = wrap(ang(before) - ang(prev));
+    sim.step();
+    const ringTurn = wrap(ang(sim.strainOnZ(D)) - ang(h0));
+    expect(Math.sign(ringTurn)).toBe(Math.sign(inspiralTurn));
+    // it decays with the damping time and then stops
+    const t0 = sim.time;
+    const a0 = amp(sim.strainOnZ(D));
+    while (sim.time - t0 < 2 * rd.tau) sim.step();
+    expect(amp(sim.strainOnZ(D)) / a0).toBeCloseTo(Math.exp(-(sim.time - t0) / rd.tau), 2);
+    while (sim.ringingDown) sim.step();
+    expect(amp(sim.strainOnZ(D))).toBe(0);
+    sim.reset();
+    expect(sim.gwRingdown).toBeNull();
+  });
+
+  it('only black hole + black hole mergers lose mass; nothing changes with waves off', () => {
+    const run = (gw: boolean, typeB: 'blackhole' | 'star') => {
+      const sim = new Simulation({ dt: 1e-4, gravitationalWaves: gw, collisionMode: 'merge' });
+      sim.addBody(def(m1, { x: 0, y: 0, z: 0 }, undefined, blackHoleVolume(m1), { type: 'blackhole', id: 'A' }));
+      sim.addBody(def(m2, { x: 1e6, y: 0, z: 0 }, { x: -1e7, y: 0, z: 0 }, blackHoleVolume(m2) * 8, { type: typeB, id: 'B' }));
+      while (sim.bodies.length > 1 && sim.time < 1) sim.step();
+      expect(sim.bodies.length).toBe(1);
+      return sim;
+    };
+    expect(run(false, 'blackhole').bodies[0].mass).toBe(m1 + m2);
+    expect(run(true, 'star').bodies[0].mass).toBe(m1 + m2);
+    expect(run(true, 'star').gwRingdown).toBeNull();
+    expect(run(true, 'blackhole').bodies[0].mass).toBeLessThan(m1 + m2);
   });
 
   it('radiation reaction conserves total momentum', () => {

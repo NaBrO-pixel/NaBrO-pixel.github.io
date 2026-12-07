@@ -12,6 +12,8 @@ export const COLLISION_MODE_LABELS: Record<CollisionMode, string> = {
 export interface MergeEvent {
   removed: [CelestialBody, CelestialBody];
   created: CelestialBody;
+  /** Mass (kg) the remnant of a black-hole merger lost to gravitational waves (binding energy / c²). */
+  bindingMass?: number;
 }
 
 export interface CollisionResult {

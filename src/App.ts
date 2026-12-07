@@ -24,8 +24,6 @@ import { PropertiesPanel } from './ui/PropertiesPanel';
 import { StatisticsPanel } from './ui/StatisticsPanel';
 import { GW_OBSERVER_DISTANCE, GravitationalWavePanel } from './ui/GravitationalWavePanel';
 import { GravitationalWaveRenderer } from './rendering/GravitationalWaveRenderer';
-import { strainOnZAxis } from './physics/GravityEngine';
-import { C_LIGHT } from './physics/constants';
 import { Toolbar } from './ui/Toolbar';
 import { TopBar, type MenuItem } from './ui/TopBar';
 
@@ -79,7 +77,8 @@ export class App {
       for (const r of e.removed) this.trails.remove(r.id);
       if (this.selectedId === a.id || this.selectedId === b.id) this.selectedId = e.created.id;
       if (this.followId === a.id || this.followId === b.id) this.followId = e.created.id;
-      toast(`${a.name} and ${b.name} merged (mass ${formatNumber(e.created.mass, 4)} kg).`, 'info');
+      const lost = e.bindingMass ? `; ${formatNumber(e.bindingMass / 1.989e30, 3)} M☉ lighter than the pair: the orbit's binding energy, carried off by gravitational waves` : '';
+      toast(`${a.name} and ${b.name} merged (mass ${formatNumber(e.created.mass, 4)} kg${lost}).`, 'info', lost ? 5000 : 3500);
       this.stats.resetReference();
       this.changed = true;
     };
@@ -381,8 +380,12 @@ export class App {
     const sim = this.sim;
     this.trails.sample(sim.bodies);
     if (!sim.params.gravitationalWaves) return;
-    const h = strainOnZAxis(sim.bodies, sim.params.G, C_LIGHT, GW_OBSERVER_DISTANCE);
-    this.gwPanel.record(sim.time, h.plus, sim.gwSource ? sim.gwSource.period / 2 : 0, sim.params.dt);
+    // Record while something radiates; afterwards the chart keeps the last chirp and ringdown on screen.
+    const src = sim.gwSource && sim.bodies.includes(sim.gwSource.a) && sim.bodies.includes(sim.gwSource.b) ? sim.gwSource : null;
+    const ringing = sim.ringingDown;
+    if (!src && !ringing) return;
+    const h = sim.strainOnZ(GW_OBSERVER_DISTANCE);
+    this.gwPanel.record(sim.time, h.plus, src ? src.period / 2 : 1 / sim.gwRingdown!.frequency, sim.params.dt);
   }
 
   /** The strongest radiating pair, in render coordinates, for the ripple display. */
@@ -943,7 +946,11 @@ export class App {
         this.gwPanel.update({
           power: src ? sim.gwPower : 0,
           radiatedEnergy: sim.radiatedEnergy,
-          source: src ? { names: `${src.a.name} + ${src.b.name}`, period: src.period } : null,
+          source: src
+            ? { names: `${src.a.name} + ${src.b.name}`, period: src.period }
+            : sim.ringingDown
+              ? { names: `${sim.gwRingdown!.name} (ringdown)`, period: 2 / sim.gwRingdown!.frequency }
+              : null,
         });
       }
       this.refreshPanels();
