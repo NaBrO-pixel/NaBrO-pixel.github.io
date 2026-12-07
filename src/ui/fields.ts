@@ -124,24 +124,77 @@ export function speedControl(vel: VecField): { el: HTMLElement; refresh(): void 
   return { el, refresh };
 }
 
+export interface SpinField {
+  el: HTMLElement;
+  /** Spin vector χ, or null when a field is invalid. */
+  value(): Vec3 | null;
+  magnitude(): number;
+  set(v: Vec3): void;
+}
+
+/**
+ * Black-hole spin: magnitude χ = cJ/(GM²) (0 … 0.998) and the direction of the spin axis as a tilt
+ * from +Z and an azimuth around it, which is easier to type than three components.
+ */
+export function spinField(initial: Vec3, onChange: () => void): SpinField {
+  const chi = numberField('Spin χ', '0 – 0.998', 0);
+  const tilt = numberField('Axis tilt from +Z', '°', 0);
+  const az = numberField('Axis azimuth', '°', 0);
+  const err = h('div', { class: 'field-error' });
+  const set = (v: Vec3) => {
+    const m = Math.hypot(v.x, v.y, v.z);
+    chi.set(Number(m.toPrecision(6)));
+    tilt.set(m > 0 ? Number(((Math.acos(Math.max(-1, Math.min(1, v.z / m))) * 180) / Math.PI).toPrecision(6)) : 0);
+    az.set(m > 0 && Math.hypot(v.x, v.y) > 0 ? Number(((Math.atan2(v.y, v.x) * 180) / Math.PI).toPrecision(6)) : 0);
+  };
+  set(initial);
+  const magnitude = () => chi.value();
+  const value = (): Vec3 | null => {
+    const m = chi.value(), t = (tilt.value() * Math.PI) / 180, p = (az.value() * Math.PI) / 180;
+    if (!(m >= 0 && m <= 0.998) || !Number.isFinite(t) || !Number.isFinite(p)) return null;
+    return { x: m * Math.sin(t) * Math.cos(p), y: m * Math.sin(t) * Math.sin(p), z: m * Math.cos(t) };
+  };
+  const check = () => {
+    const m = chi.value();
+    err.textContent = Number.isNaN(m) || m < 0 ? 'Spin must be 0 or more' : m > 0.998 ? 'At most 0.998 (Thorne limit; χ ≥ 1 would have no horizon)' : '';
+    onChange();
+  };
+  for (const f of [chi, tilt, az]) f.input.addEventListener('input', check);
+  const el = h('fieldset', { class: 'vec-field spin-field' }, h('legend', {}, 'Rotation (Kerr black hole)'),
+    h('div', { class: 'vec-row' }, chi.el, tilt.el, az.el), err,
+    h('p', { class: 'hint' }, 'χ = 0: non-rotating (Schwarzschild). Tilt 0°: spinning counter-clockwise about +Z, like orbits made with the orbit helper; 180°: the other way.'));
+  return { el, value, magnitude, set };
+}
+
 /**
  * Keeps a volume field consistent with the body type: for a black hole the volume is the
  * event-horizon sphere (r = 2GM/c²), computed from the mass and not editable.
  * Returns a note element to place under the physical properties, and a refresh function.
  */
-export function bindBlackHoleVolume(type: HTMLSelectElement, mass: NumberField, volume: NumberField, onChange: () => void): { note: HTMLElement; refresh(): void } {
-  const note = h('div', { class: 'hint bh-note' },
-    'Black hole: the radius is the event horizon r = 2GM/c², set by the mass. Anything that reaches it is swallowed, in every collision mode. Gravity stays Newtonian (no relativity).');
-  const refresh = () => {
+export function bindBlackHoleVolume(
+  type: HTMLSelectElement,
+  mass: NumberField,
+  volume: NumberField,
+  onChange: () => void,
+  initialSpin: Vec3 = { x: 0, y: 0, z: 0 },
+): { note: HTMLElement; refresh(): void; spin(): Vec3 | null } {
+  let refresh = () => undefined as void;
+  const spin = spinField(initialSpin, () => refresh());
+  const note = h('div', { class: 'bh-note' },
+    h('p', { class: 'hint' },
+      'Black hole: the radius is the event horizon r₊ = GM/c² (1 + √(1 − χ²)), set by the mass and spin (2GM/c² without spin). Anything that reaches it is swallowed, in every collision mode. With Relativity on (Settings), a spinning hole drags orbits round (Lense–Thirring) and its spin axis precesses.'),
+    spin.el);
+  refresh = () => {
     const bh = type.value === 'blackhole';
     volume.input.readOnly = bh;
     volume.input.classList.toggle('locked', bh);
     note.hidden = !bh;
     const m = mass.value();
-    if (bh && m > 0) volume.set(blackHoleVolume(m));
+    const chi = spin.magnitude();
+    if (bh && m > 0) volume.set(blackHoleVolume(m, chi >= 0 && chi <= 0.998 ? chi : 0));
     onChange();
   };
   type.addEventListener('change', refresh);
   mass.input.addEventListener('input', refresh);
-  return { note, refresh };
+  return { note, refresh, spin: () => (type.value === 'blackhole' ? spin.value() : { x: 0, y: 0, z: 0 }) };
 }

@@ -1,8 +1,9 @@
 import { CelestialBody, type BodyDefinition, type BodyType, radiusFromVolume } from '../objects/CelestialBody';
 import { cloneDefinition } from '../objects/BodyFactory';
 import { C_LIGHT, G as G_CONST } from './constants';
-import { addPostNewtonianAccelerations, addRadiationReaction, clockRate, computeAccelerations, potentialAt, ringdownMode, strainOnZAxis, type GwSource } from './GravityEngine';
+import { addPostNewtonianAccelerations, addRadiationReaction, addSpinOrbitAccelerations, precessSpins, clockRate, computeAccelerations, potentialAt, strainOnZAxis, type GwSource } from './GravityEngine';
 import { velocityVerletStep } from './Integrator';
+import { kerrRingdown, mergerRemnant } from './Kerr';
 import { CollisionSystem, closestApproachSq, type CollisionMode, type MergeEvent } from './CollisionSystem';
 import { cloneVec, isFiniteVec, type Vec3 } from './vector';
 
@@ -83,6 +84,8 @@ export interface BodyPatch {
   position?: Vec3;
   velocity?: Vec3;
   trailVisible?: boolean;
+  /** Black holes: dimensionless spin vector χ (|χ| ≤ 0.998). */
+  spin?: Vec3;
 }
 
 /**
@@ -178,9 +181,12 @@ export class Simulation {
     if (patch.type !== undefined) body.type = patch.type;
     if (patch.color !== undefined) body.color = patch.color;
     if (patch.trailVisible !== undefined) body.trailVisible = patch.trailVisible;
+    if (patch.spin && !isFiniteVec(patch.spin)) throw new Error('Invalid spin.');
     if (patch.mass !== undefined) body.mass = patch.mass;
+    // spin only exists for black holes (a type change to anything else removes it)
+    if (patch.spin || patch.type !== undefined) body.setSpin(patch.spin ?? body.spin);
     if (patch.volume !== undefined) body.setVolume(patch.volume);
-    else if (body.isBlackHole) body.setVolume(body.volume); // horizon follows the mass
+    else if (body.isBlackHole) body.setVolume(body.volume); // horizon follows the mass and spin
     if (patch.position) {
       body.position = cloneVec(patch.position);
       body.prevPosition = cloneVec(patch.position);
@@ -193,6 +199,8 @@ export class Simulation {
       if (patch.trailVisible !== undefined) init.trailVisible = patch.trailVisible;
       if (patch.mass !== undefined) init.mass = patch.mass;
       init.volume = body.volume;
+      if (body.isBlackHole && body.spinMagnitude > 0) init.spin = cloneVec(body.spin);
+      else delete init.spin;
     }
     if (updateInitial) {
       if (patch.position) {
@@ -234,33 +242,31 @@ export class Simulation {
   }
 
   /**
-   * Two black holes merging with gravitational waves on: the remnant is lighter than the sum of the
-   * two by the orbit's binding energy / c² (the energy radiated as the pair spiralled in from far
-   * away), and it rings down at its quasi-normal-mode frequency.
+   * Two black holes merging with gravitational waves on: the remnant's mass and spin come from
+   * numerical-relativity fits (Kerr.mergerRemnant): it is lighter by the energy carried off by the
+   * waves over the whole coalescence and spins (χ ≈ 0.7 for similar masses) even if neither hole
+   * did, because the orbit's angular momentum ends up in its spin. Then it rings down at the Kerr
+   * quasi-normal mode for that mass and spin.
    */
   private blackHoleMerger(m: MergeEvent): void {
     const [a, b] = m.removed;
     if (!a.isBlackHole || !b.isBlackHole) return;
     const { G } = this.params;
-    const c2 = C_LIGHT * C_LIGHT;
-    const mu = (a.mass * b.mass) / (a.mass + b.mass);
     const rx = b.position.x - a.position.x, ry = b.position.y - a.position.y, rz = b.position.z - a.position.z;
-    const r = Math.sqrt(rx * rx + ry * ry + rz * rz);
     const vx = b.velocity.x - a.velocity.x, vy = b.velocity.y - a.velocity.y, vz = b.velocity.z - a.velocity.z;
-    const orbitalEnergy = 0.5 * mu * (vx * vx + vy * vy + vz * vz) - (G * a.mass * b.mass) / r;
-    // never more than a third of the mass (the horizons cannot shrink the remnant below that in GR)
-    const deficit = r > 0 && orbitalEnergy < 0 ? Math.min(-orbitalEnergy / c2, (a.mass + b.mass) / 3) : 0;
-    m.bindingMass = deficit;
-    m.created.mass -= deficit;
-    m.created.setVolume(m.created.volume); // horizon follows the new mass
+    const L = { x: ry * vz - rz * vy, y: rz * vx - rx * vz, z: rx * vy - ry * vx };
+    const rem = mergerRemnant({ m1: a.mass, m2: b.mass, chi1: a.spin, chi2: b.spin, orbitalAxis: L });
+    m.radiatedMass = rem.radiated;
+    m.created.mass = rem.mass;
+    m.created.setSpin(rem.chi); // also resizes the horizon for the new mass and spin
     // ringdown starts from the strain the pair was producing at the moment of contact
     const h = strainOnZAxis([a, b], G, C_LIGHT, 1);
-    const lz = rx * vy - ry * vx;
+    const lz = L.z;
     this.gwRingdown = {
       start: this.time,
       bodyId: m.created.id,
       name: m.created.name,
-      ...ringdownMode(m.created.mass, G, C_LIGHT),
+      ...kerrRingdown(m.created.mass, m.created.spinMagnitude, G, C_LIGHT),
       amplitude: Math.hypot(h.plus, h.cross),
       phase: Math.atan2(h.cross * (lz >= 0 ? 1 : -1), h.plus),
       sense: lz >= 0 ? 1 : -1,
@@ -313,7 +319,10 @@ export class Simulation {
   private computeAcc(bodies: readonly CelestialBody[]): void {
     const { G, softening, relativity } = this.params;
     computeAccelerations(bodies, G, softening);
-    if (relativity) addPostNewtonianAccelerations(bodies, G, C_LIGHT, softening);
+    if (relativity) {
+      addPostNewtonianAccelerations(bodies, G, C_LIGHT, softening);
+      addSpinOrbitAccelerations(bodies, G, C_LIGHT, softening);
+    }
     if (this.params.gravitationalWaves) addRadiationReaction(bodies, G, C_LIGHT, softening);
   }
 
@@ -444,6 +453,7 @@ export class Simulation {
       return false;
     }
 
+    if (this.params.relativity) precessSpins(bodies, this.params.G, C_LIGHT, this.params.softening, h);
     this.time += h;
 
     const res = this.collisions.process(this.bodies, this.params.collisionMode, this.params.restitution, h);

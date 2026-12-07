@@ -47,7 +47,7 @@ export class CreationPanel {
   private error: HTMLElement;
   private counter = 1;
   private syncWormhole: () => void = () => undefined;
-  private bh!: { note: HTMLElement; refresh(): void };
+  private bh!: { note: HTMLElement; refresh(): void; spin(): Vec3 | null };
   isOpen = false;
   picking = false;
 
@@ -287,6 +287,14 @@ export class CreationPanel {
       velocity: this.vel.value(),
       trailVisible: true,
     };
+    if (def.type === 'blackhole') {
+      const spin = this.bh.spin();
+      if (!spin) {
+        this.error.textContent = 'Spin χ must be between 0 and 0.998, and the axis angles numbers.';
+        return;
+      }
+      if (Math.hypot(spin.x, spin.y, spin.z) > 0) def.spin = spin;
+    }
     const v = validateDefinition(def);
     if (!v.ok) {
       this.error.textContent = Object.values(v.errors).join(' ');

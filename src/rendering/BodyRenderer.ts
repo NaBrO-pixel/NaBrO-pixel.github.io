@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import type { CelestialBody } from '../objects/CelestialBody';
+import { iscoRadiusRg } from '../physics/Kerr';
 import type { CameraController } from './CameraController';
 import { accretionDiskTexture, glowTexture, photonRingTexture, ringTexture } from './textures';
 
@@ -10,7 +11,10 @@ interface BodyVisual {
   glow: THREE.Sprite | null;
   /** Black holes only: accretion disc (in the XY plane) and camera-facing photon ring. */
   disk: THREE.Mesh | null;
-  photon: THREE.Sprite | null;
+  photon: THREE.Mesh | null;
+  /** Black holes only: ergosphere shell and spin axis (hidden while the hole does not rotate). */
+  ergo: THREE.Mesh | null;
+  axis: THREE.Line | null;
   /** Wormholes only: camera-facing swirl and rim. */
   swirl: THREE.Sprite | null;
   rim: THREE.Sprite | null;
@@ -22,6 +26,11 @@ interface BodyVisual {
 }
 
 const MAX_STAR_LIGHTS = 4;
+const Z_AXIS = new THREE.Vector3(0, 0, 1);
+const tmp2 = new THREE.Vector3();
+const q = new THREE.Quaternion();
+const qz = new THREE.Quaternion();
+const eul = new THREE.Euler(0, 0, 0, 'XYZ');
 
 /**
  * Renders each body as a real Three.js sphere at its (interpolated) physics position.
@@ -34,6 +43,8 @@ export class BodyRenderer {
   private geomHigh = new THREE.SphereGeometry(1, 48, 32);
   private geomLow = new THREE.SphereGeometry(1, 20, 14);
   private diskGeom = new THREE.PlaneGeometry(2, 2, 24, 24); // subdivided: keeps log-depth interpolation accurate
+  private ergoGeom = new THREE.SphereGeometry(1, 28, 14);
+  private axisGeom = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 0, 1)]);
   private clock = new THREE.Clock();
   /** Dashed lines joining the two mouths of each wormhole, keyed by the lower mouth id. */
   private links = new Map<string, THREE.Line>();
@@ -93,18 +104,31 @@ export class BodyRenderer {
       this.group.add(glow);
     }
     let disk: THREE.Mesh | null = null;
-    let photon: THREE.Sprite | null = null;
+    let photon: THREE.Mesh | null = null;
+    let ergo: THREE.Mesh | null = null;
+    let axis: THREE.Line | null = null;
     if (bh) {
       disk = new THREE.Mesh(
         this.diskGeom,
         new THREE.MeshBasicMaterial({ map: accretionDiskTexture(), color, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }),
       );
-      disk.rotation.x = 0.35; // slightly tilted so the disc reads as a disc from the default top-down view
       this.group.add(disk);
-      photon = new THREE.Sprite(
-        new THREE.SpriteMaterial({ map: photonRingTexture(), color: color.clone().lerp(new THREE.Color(0xffffff), 0.45), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }),
+      // camera-facing, but a subdivided plane rather than a sprite: a single large quad is
+      // clipped by the logarithmic depth buffer when it is big compared with the camera distance
+      photon = new THREE.Mesh(
+        this.diskGeom,
+        new THREE.MeshBasicMaterial({ map: photonRingTexture(), color: color.clone().lerp(new THREE.Color(0xffffff), 0.45), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }),
       );
+      photon.frustumCulled = false;
       this.group.add(photon);
+      ergo = new THREE.Mesh(
+        this.ergoGeom,
+        new THREE.MeshBasicMaterial({ color: color.clone().lerp(new THREE.Color(0x9bd7ff), 0.6), wireframe: true, transparent: true, opacity: 0.22, depthWrite: false }),
+      );
+      axis = new THREE.Line(this.axisGeom, new THREE.LineBasicMaterial({ color: 0x9bd7ff, transparent: true, opacity: 0.7, depthWrite: false }));
+      ergo.frustumCulled = false;
+      axis.frustumCulled = false;
+      this.group.add(ergo, axis);
     }
     let swirl: THREE.Sprite | null = null;
     let rim: THREE.Sprite | null = null;
@@ -130,7 +154,7 @@ export class BodyRenderer {
     label.center.set(-0.08, 1.15);
     mesh.add(label);
     this.group.add(mesh);
-    return { mesh, material, glow, disk, photon, swirl, rim, label, labelText: text, type: body.type, color: body.color, name: body.name };
+    return { mesh, material, glow, disk, photon, ergo, axis, swirl, rim, label, labelText: text, type: body.type, color: body.color, name: body.name };
   }
 
   private disposeVisual(v: BodyVisual): void {
@@ -148,7 +172,12 @@ export class BodyRenderer {
     }
     if (v.photon) {
       this.group.remove(v.photon);
-      v.photon.material.dispose();
+      (v.photon.material as THREE.Material).dispose();
+    }
+    for (const o of [v.ergo, v.axis]) {
+      if (!o) continue;
+      this.group.remove(o);
+      (o.material as THREE.Material).dispose();
     }
     for (const s of [v.swirl, v.rim]) {
       if (!s) continue;
@@ -186,7 +215,7 @@ export class BodyRenderer {
         if (v.swirl) v.swirl.material.color.copy(c);
         if (v.rim) v.rim.material.color.copy(c).lerp(new THREE.Color(0xffffff), 0.35);
         if (v.disk) (v.disk.material as THREE.MeshBasicMaterial).color.copy(c);
-        if (v.photon) v.photon.material.color.copy(c).lerp(new THREE.Color(0xffffff), 0.45);
+        if (v.photon) (v.photon.material as THREE.MeshBasicMaterial).color.copy(c).lerp(new THREE.Color(0xffffff), 0.45);
         if (v.material instanceof THREE.MeshStandardMaterial) v.material.emissive.copy(c).multiplyScalar(0.05);
         if (v.glow) v.glow.material.color.copy(c);
         (v.label.element.firstChild as HTMLElement).style.background = b.color;
@@ -209,6 +238,7 @@ export class BodyRenderer {
   ): void {
     const tmp = new THREE.Vector3();
     const spin = this.clock.getElapsedTime() * 0.6;
+    const camQ = (cam.isOrtho ? cam.orthographic : cam.perspective).quaternion;
     const stars: { b: CelestialBody; p: THREE.Vector3 }[] = [];
     for (const b of bodies) {
       const v = this.visuals.get(b.id);
@@ -222,14 +252,40 @@ export class BodyRenderer {
       v.mesh.scale.setScalar(r);
       v.label.visible = showLabels;
       if (v.disk && v.photon) {
-        v.disk.position.copy(tmp);
-        v.disk.rotation.z = -spin;
-        // True scale: disc inner edge ≈ 3 r_s (innermost stable orbit), ring ≈ 2.6 r_s (shadow).
+        // Lengths in units of the gravitational radius GM/c², scaled to the drawn horizon size.
+        const chi = b.spinMagnitude;
+        const rPlus = 1 + Math.sqrt(Math.max(0, 1 - chi * chi)); // horizon in units of rg
+        const u = r / rPlus; // drawn size of one rg
         // When the horizon is drawn enlarged to stay visible, keep the decoration compact.
         const enlarged = b.radius < minR;
-        v.disk.scale.setScalar(r * (enlarged ? 5 : 12));
+        const k = enlarged ? 5 / 12 : 1;
+        v.disk.position.copy(tmp);
+        // True scale: the disc's inner edge (a quarter of its radius) sits at the prograde ISCO
+        // (6 GM/c² without spin, down to 1.24 GM/c² at χ = 0.998); shadow ring ≈ 5.2 GM/c².
+        v.disk.scale.setScalar(4 * iscoRadiusRg(chi) * u * k);
         v.photon.position.copy(tmp);
-        v.photon.scale.setScalar(r * (enlarged ? 3.2 : 7.2));
+        v.photon.quaternion.copy(camQ);
+        // the plane is 2 × 2 units: half the old sprite's scale gives the same size
+        v.photon.scale.setScalar(7.2 * u * (enlarged ? 3.2 / 7.2 : 1));
+        if (chi > 0.01) {
+          // the disc lies in the hole's equator and turns with it
+          const ax = tmp2.set(b.spin.x, b.spin.y, b.spin.z).normalize();
+          q.setFromUnitVectors(Z_AXIS, ax);
+          v.disk.quaternion.copy(q).multiply(qz.setFromAxisAngle(Z_AXIS, spin * (0.5 + chi)));
+          // ergosphere: oblate, 2 GM/c² at the equator, touching the horizon r₊ at the poles
+          v.ergo!.visible = true;
+          v.ergo!.position.copy(tmp);
+          v.ergo!.quaternion.copy(q);
+          v.ergo!.scale.set(2 * u, 2 * u, rPlus * u * 1.001);
+          v.axis!.visible = true;
+          v.axis!.position.copy(tmp);
+          v.axis!.quaternion.copy(q);
+          v.axis!.scale.setScalar(3.2 * u * (enlarged ? 2 : 1));
+        } else {
+          v.disk.quaternion.setFromEuler(eul.set(0.35, 0, -spin)); // slightly tilted so it reads as a disc from the top
+          v.ergo!.visible = false;
+          v.axis!.visible = false;
+        }
       }
       if (v.swirl && v.rim) {
         v.swirl.position.copy(tmp);

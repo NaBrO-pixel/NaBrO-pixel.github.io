@@ -1,3 +1,4 @@
+import { kerrRingdown } from './Kerr';
 import type { Vec3 } from './vector';
 
 /** Minimal shape the gravity engine needs; CelestialBody satisfies it. */
@@ -275,12 +276,131 @@ export function strainOnZAxis(bodies: readonly MovingGravitatingBody[], G: numbe
   return { plus: k * (ixx - iyy), cross: 2 * k * ixy };
 }
 
-/**
- * Fundamental (l = m = 2) quasi-normal mode of a non-rotating black hole of mass M:
- * Mω = 0.37367 − 0.08896 i in units G = c = 1 (Leaver 1985). Returns the gravitational-wave
- * frequency f = ω_R / 2π (Hz) and the damping time τ = 1/ω_I (s).
- */
+/** Fundamental (l = m = 2) quasi-normal mode of a non-rotating black hole: f (Hz) and τ (s). See Kerr.kerrRingdown. */
 export function ringdownMode(M: number, G: number, c: number): { frequency: number; tau: number } {
-  const tM = (G * M) / (c * c * c);
-  return { frequency: 0.37367 / (2 * Math.PI * tM), tau: tM / 0.08896 };
+  return kerrRingdown(M, 0, G, c);
+}
+
+/** A body that may carry spin (dimensionless χ; non-zero only for black holes). */
+export interface SpinningBody extends MovingGravitatingBody {
+  spin: Vec3;
+}
+
+const hasSpin = (b: SpinningBody) => b.spin.x !== 0 || b.spin.y !== 0 || b.spin.z !== 0;
+
+/**
+ * Spin–orbit coupling (1.5PN, "frame dragging"): the leading effect of black-hole spin on orbits,
+ * in harmonic coordinates with the covariant spin supplementary condition (Kidder 1995, eq. 2.2c).
+ * For each pair with x = x₁ − x₂, v = v₁ − v₂, n = x/r, ṙ = n·v, m = m₁ + m₂, δm = m₁ − m₂,
+ * spins S_i = χ_i G m_i²/c, S = S₁ + S₂ and Δ = m (S₂/m₂ − S₁/m₁):
+ *
+ *   a_SO = G/(c² r³) { 6n [(n × v)·(2S + (δm/m)Δ)] − v × (7S + 3(δm/m)Δ) + 3ṙ n × (3S + (δm/m)Δ) }
+ *
+ * shared by mass ratio like the 1PN term (total momentum conserved). For a test body around a
+ * spinning hole this gives the Lense–Thirring precession of the orbital plane, dΩ/dt = 2GJ/(c²a³(1−e²)^{3/2}),
+ * and slows the periapsis advance of prograde orbits, dω/dt = −6GJ cos i/(c²a³(1−e²)^{3/2})
+ * (in the equatorial plane the longitude of periapsis moves at −4GJ/(c²a³(1−e²)^{3/2})).
+ */
+export function addSpinOrbitAccelerations(bodies: readonly SpinningBody[], G: number, c: number, softening: number): void {
+  const n = bodies.length;
+  const eps2 = softening * softening;
+  const invC = 1 / c;
+  for (let i = 0; i < n; i++) {
+    const b1 = bodies[i];
+    const s1 = hasSpin(b1);
+    for (let j = i + 1; j < n; j++) {
+      const b2 = bodies[j];
+      if (!s1 && !hasSpin(b2)) continue;
+      const m1 = b1.mass, m2 = b2.mass, m = m1 + m2;
+      if (!(m1 > 0 && m2 > 0)) continue;
+      const rx = b1.position.x - b2.position.x, ry = b1.position.y - b2.position.y, rz = b1.position.z - b2.position.z;
+      const r2 = rx * rx + ry * ry + rz * rz + eps2;
+      if (!(r2 > 0)) continue;
+      const r = Math.sqrt(r2);
+      const nx = rx / r, ny = ry / r, nz = rz / r;
+      const vx = b1.velocity.x - b2.velocity.x, vy = b1.velocity.y - b2.velocity.y, vz = b1.velocity.z - b2.velocity.z;
+      const rdot = nx * vx + ny * vy + nz * vz;
+      // spin angular momenta (kg m²/s)
+      const k1 = (G * m1 * m1) * invC, k2 = (G * m2 * m2) * invC;
+      const S1x = k1 * b1.spin.x, S1y = k1 * b1.spin.y, S1z = k1 * b1.spin.z;
+      const S2x = k2 * b2.spin.x, S2y = k2 * b2.spin.y, S2z = k2 * b2.spin.z;
+      const Sx = S1x + S2x, Sy = S1y + S2y, Sz = S1z + S2z;
+      const d = (m1 - m2) / m; // δm/m
+      const Dx = m * (S2x / m2 - S1x / m1), Dy = m * (S2y / m2 - S1y / m1), Dz = m * (S2z / m2 - S1z / m1);
+      // A = 2S + dΔ, B = 7S + 3dΔ, C = 3S + dΔ
+      const Ax = 2 * Sx + d * Dx, Ay = 2 * Sy + d * Dy, Az = 2 * Sz + d * Dz;
+      const Bx = 7 * Sx + 3 * d * Dx, By = 7 * Sy + 3 * d * Dy, Bz = 7 * Sz + 3 * d * Dz;
+      const Cx = 3 * Sx + d * Dx, Cy = 3 * Sy + d * Dy, Cz = 3 * Sz + d * Dz;
+      // (n × v)·A
+      const nvA = (ny * vz - nz * vy) * Ax + (nz * vx - nx * vz) * Ay + (nx * vy - ny * vx) * Az;
+      const k = G / (c * c * r2 * r);
+      const ax = k * (6 * nx * nvA - (vy * Bz - vz * By) + 3 * rdot * (ny * Cz - nz * Cy));
+      const ay = k * (6 * ny * nvA - (vz * Bx - vx * Bz) + 3 * rdot * (nz * Cx - nx * Cz));
+      const az = k * (6 * nz * nvA - (vx * By - vy * Bx) + 3 * rdot * (nx * Cy - ny * Cx));
+      if (!Number.isFinite(ax + ay + az)) continue;
+      const w1 = m2 / m, w2 = m1 / m;
+      b1.acceleration.x += ax * w1;
+      b1.acceleration.y += ay * w1;
+      b1.acceleration.z += az * w1;
+      b2.acceleration.x -= ax * w2;
+      b2.acceleration.y -= ay * w2;
+      b2.acceleration.z -= az * w2;
+    }
+  }
+}
+
+/**
+ * Relativistic spin precession (1.5PN spin–orbit, Kidder 1995 eq. 2.4): each spin turns about the
+ * orbital angular momentum of every pair it belongs to, dS₁/dt = Ω₁ × S₁ with
+ *
+ *   Ω₁ = G/(c² r³) (2 + 3m₂/(2m₁)) L_N,   L_N = μ x × v
+ *
+ * (geodetic / de Sitter precession plus frame dragging by the partner). The magnitude |χ| is kept
+ * exactly: the spin is rotated by the angle |Ω|·dt. Together with the orbit's response to
+ * addSpinOrbitAccelerations, the total angular momentum L + S₁ + S₂ is conserved at this order.
+ */
+export function precessSpins(bodies: readonly SpinningBody[], G: number, c: number, softening: number, dt: number): void {
+  const n = bodies.length;
+  const eps2 = softening * softening;
+  const omegas = new Float64Array(3 * n);
+  let any = false;
+  for (let i = 0; i < n; i++) {
+    const b1 = bodies[i];
+    for (let j = 0; j < n; j++) {
+      if (j === i || !hasSpin(b1)) continue;
+      const b2 = bodies[j];
+      const m1 = b1.mass, m2 = b2.mass;
+      if (!(m1 > 0 && m2 > 0)) continue;
+      const rx = b1.position.x - b2.position.x, ry = b1.position.y - b2.position.y, rz = b1.position.z - b2.position.z;
+      const r2 = rx * rx + ry * ry + rz * rz + eps2;
+      if (!(r2 > 0)) continue;
+      const r = Math.sqrt(r2);
+      const vx = b1.velocity.x - b2.velocity.x, vy = b1.velocity.y - b2.velocity.y, vz = b1.velocity.z - b2.velocity.z;
+      const mu = (m1 * m2) / (m1 + m2);
+      const k = ((G / (c * c * r2 * r)) * (2 + (3 * m2) / (2 * m1))) * mu;
+      omegas[3 * i] += k * (ry * vz - rz * vy);
+      omegas[3 * i + 1] += k * (rz * vx - rx * vz);
+      omegas[3 * i + 2] += k * (rx * vy - ry * vx);
+      any = true;
+    }
+  }
+  if (!any) return;
+  for (let i = 0; i < n; i++) {
+    const wx = omegas[3 * i], wy = omegas[3 * i + 1], wz = omegas[3 * i + 2];
+    const w = Math.sqrt(wx * wx + wy * wy + wz * wz);
+    if (!(w > 0) || !Number.isFinite(w)) continue;
+    // Rodrigues rotation of the spin by angle w·dt about the unit axis ω/|ω|
+    const ux = wx / w, uy = wy / w, uz = wz / w;
+    const th = w * dt;
+    const cs = Math.cos(th), sn = Math.sin(th);
+    const s = bodies[i].spin;
+    const ud = ux * s.x + uy * s.y + uz * s.z;
+    const cx = uy * s.z - uz * s.y, cy = uz * s.x - ux * s.z, cz = ux * s.y - uy * s.x;
+    const nx = s.x * cs + cx * sn + ux * ud * (1 - cs);
+    const ny = s.y * cs + cy * sn + uy * ud * (1 - cs);
+    const nz = s.z * cs + cz * sn + uz * ud * (1 - cs);
+    s.x = nx;
+    s.y = ny;
+    s.z = nz;
+  }
 }

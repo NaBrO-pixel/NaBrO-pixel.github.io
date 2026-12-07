@@ -3,6 +3,8 @@ import type { BodyPatch } from '../physics/Simulation';
 import { clear, h, icon, setText } from './dom';
 import { bindBlackHoleVolume, numberField, readRow, speedControl, vecField } from './fields';
 import { formatNumber } from './format';
+import { C_LIGHT, G } from '../physics/constants';
+import { ergosphereRadius, hawkingTemperature, horizonAngularVelocity, irreducibleMass, iscoEnergy, iscoRadiusRg, kerrRingdown } from '../physics/Kerr';
 
 export interface PropertiesCallbacks {
   /** Applies an edit; returns an error message or null. */
@@ -156,8 +158,24 @@ export class PropertiesPanel {
         ['mass', 'Mass'],
         ['volume', 'Volume'],
         ['density', 'Density'],
-        ['radius', b.type === 'blackhole' ? 'Event horizon r = 2GM/c²' : b.type === 'wormhole' ? 'Throat radius' : 'Radius'],
+        ['radius', b.type === 'blackhole' ? 'Event horizon r₊' : b.type === 'wormhole' ? 'Throat radius' : 'Radius'],
       ]),
+      ...(b.isBlackHole
+        ? [
+            section('Black hole (Kerr)', [
+              ['chi', 'Spin χ = cJ/(GM²)'],
+              ['axis', 'Spin axis (tilt, azimuth)'],
+              ['ergo', 'Ergosphere (equator)'],
+              ['isco', 'ISCO prograde / retrograde'],
+              ['eff', 'Disc efficiency 1 − Ẽ_isco'],
+              ['omegaH', 'Horizon rotation Ω_H'],
+              ['mirr', 'Irreducible mass'],
+              ['erot', 'Extractable spin energy'],
+              ['ring', 'Ringdown f, τ (l = m = 2)'],
+              ['hawking', 'Hawking temperature'],
+            ]),
+          ]
+        : []),
       ...(b.isWormhole ? [this.wormholeSection(b, ctx)] : []),
       section('Position (m)', [
         ['px', 'X'],
@@ -204,6 +222,24 @@ export class PropertiesPanel {
     t('volume', `${formatNumber(b.volume, 5)} m³`);
     t('density', `${formatNumber(b.density, 5)} kg/m³`);
     t('radius', `${formatNumber(b.radius, 5)} m`);
+    if (b.isBlackHole) {
+      const chi = b.spinMagnitude;
+      const rg = (G * b.mass) / (C_LIGHT * C_LIGHT);
+      t('chi', chi > 0 ? formatNumber(chi, 4) : '0 (non-rotating)');
+      const sp = b.spin;
+      t('axis', chi > 0 ? `${formatNumber((Math.acos(Math.max(-1, Math.min(1, sp.z / chi))) * 180) / Math.PI, 4)}°, ${formatNumber((Math.atan2(sp.y, sp.x) * 180) / Math.PI, 4)}°` : '—');
+      t('ergo', `${formatNumber(ergosphereRadius(b.mass, chi, Math.PI / 2, G, C_LIGHT), 5)} m`);
+      t('isco', `${formatNumber(iscoRadiusRg(chi) * rg, 4)} / ${formatNumber(iscoRadiusRg(-chi) * rg, 4)} m`);
+      t('eff', `${formatNumber((1 - iscoEnergy(chi)) * 100, 3)} % of rest mass`);
+      const om = horizonAngularVelocity(b.mass, chi, G, C_LIGHT);
+      t('omegaH', chi > 0 ? `${formatNumber(om, 4)} rad/s (${formatNumber(om / (2 * Math.PI), 4)} turns/s)` : '0');
+      const mi = irreducibleMass(b.mass, chi);
+      t('mirr', `${formatNumber(mi, 5)} kg`);
+      t('erot', `${formatNumber((b.mass - mi) * C_LIGHT * C_LIGHT, 4)} J (${formatNumber(((b.mass - mi) / b.mass) * 100, 3)} %)`);
+      const q = kerrRingdown(b.mass, chi, G, C_LIGHT);
+      t('ring', `${formatNumber(q.frequency, 4)} Hz, ${formatNumber(q.tau, 3)} s`);
+      t('hawking', `${formatNumber(hawkingTemperature(b.mass, chi, G, C_LIGHT), 4)} K`);
+    }
     t('px', formatNumber(b.position.x, 7));
     t('py', formatNumber(b.position.y, 7));
     t('pz', formatNumber(b.position.z, 7));
@@ -266,7 +302,7 @@ export class PropertiesPanel {
     };
     mass.input.addEventListener('input', updDerived);
     volume.input.addEventListener('input', updDerived);
-    const bh = bindBlackHoleVolume(type, mass, volume, updDerived);
+    const bh = bindBlackHoleVolume(type, mass, volume, updDerived, b.spin);
     bh.refresh();
     const pos = vecField('Position', 'm', b.position);
     const vel = vecField('Velocity', 'm/s', b.velocity);
@@ -281,6 +317,9 @@ export class PropertiesPanel {
       if (!(mass.value() > 0)) return (error.textContent = 'Mass must be a positive number.');
       if (!(volume.value() > 0)) return (error.textContent = 'Volume must be a positive number.');
       if (!pos.valid() || !vel.valid()) return (error.textContent = 'Position and velocity must be numbers.');
+      const spin = bh.spin();
+      if (!spin) return (error.textContent = 'Spin χ must be between 0 and 0.998, and the axis angles numbers.');
+      if (type.value === 'blackhole') patch.spin = spin;
       patch.name = nm;
       patch.type = type.value as BodyType;
       patch.color = color.value;

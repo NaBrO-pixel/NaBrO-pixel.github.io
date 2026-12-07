@@ -1,5 +1,6 @@
 import { cloneVec, length, lengthSq, vec3, type Vec3 } from '../physics/vector';
 import { C_LIGHT, G } from '../physics/constants';
+import { clampSpinVec, horizonRadius } from '../physics/Kerr';
 
 export type BodyType = 'planet' | 'star' | 'moon' | 'blackhole' | 'wormhole' | 'custom';
 export const BODY_TYPES: BodyType[] = ['planet', 'star', 'moon', 'blackhole', 'wormhole', 'custom'];
@@ -29,6 +30,8 @@ export interface BodyDefinition {
   trailVisible?: boolean;
   /** Wormholes only: id of the other mouth of the same wormhole. */
   linkId?: string;
+  /** Black holes only: dimensionless spin vector χ = cJ/(GM²), |χ| ≤ 0.998; its direction is the spin axis. */
+  spin?: Vec3;
 }
 
 /** Density from mass and volume: rho = m / V (kg/m^3). */
@@ -46,17 +49,19 @@ export function schwarzschildRadius(mass: number): number {
   return (2 * G * mass) / (C_LIGHT * C_LIGHT);
 }
 
-/** Volume enclosed by the event horizon of a black hole of the given mass (m^3). */
-export function blackHoleVolume(mass: number): number {
-  return volumeFromRadius(schwarzschildRadius(mass));
+/** Volume of the sphere of the (outer) event horizon of a black hole of the given mass and spin |χ| (m^3). */
+export function blackHoleVolume(mass: number, chi = 0): number {
+  return volumeFromRadius(horizonRadius(mass, chi, G, C_LIGHT));
 }
+
+const spinOf = (v: Vec3 | undefined) => (v ? Math.hypot(v.x, v.y, v.z) : 0);
 
 /**
  * Black holes have no free volume: their size is the event horizon, fixed by the mass.
  * Returns the definition's volume, or the horizon volume for a black hole.
  */
-export function consistentVolume(type: BodyType, mass: number, volume: number): number {
-  return type === 'blackhole' && mass > 0 && Number.isFinite(mass) ? blackHoleVolume(mass) : volume;
+export function consistentVolume(type: BodyType, mass: number, volume: number, chi = 0): number {
+  return type === 'blackhole' && mass > 0 && Number.isFinite(mass) ? blackHoleVolume(mass, chi) : volume;
 }
 
 /** Volume of a sphere with the given radius: V = 4/3 pi r^3 (m^3). */
@@ -92,6 +97,8 @@ export class CelestialBody {
   linkId: string | undefined;
   /** Proper time τ elapsed on this body's own clock (s); advanced only when relativity is on. */
   properTime = 0;
+  /** Black holes: dimensionless spin vector χ (zero for every other type). */
+  spin: Vec3;
 
   constructor(def: BodyDefinition) {
     this.id = def.id;
@@ -99,7 +106,8 @@ export class CelestialBody {
     this.type = def.type;
     this.color = def.color;
     this.mass = def.mass;
-    this.volume = consistentVolume(def.type, def.mass, def.volume);
+    this.spin = def.type === 'blackhole' && def.spin ? clampSpinVec(def.spin) : vec3();
+    this.volume = consistentVolume(def.type, def.mass, def.volume, spinOf(this.spin));
     this.radius = radiusFromVolume(this.volume);
     this.position = cloneVec(def.position);
     this.velocity = cloneVec(def.velocity);
@@ -114,8 +122,19 @@ export class CelestialBody {
     return densityOf(this.mass, this.volume);
   }
 
+  /** |χ|: 0 for a non-rotating (Schwarzschild) black hole and for every other body. */
+  get spinMagnitude(): number {
+    return spinOf(this.spin);
+  }
+
+  /** Sets the spin vector (black holes only; clamped to |χ| ≤ 0.998) and resizes the horizon. */
+  setSpin(s: Vec3): void {
+    this.spin = this.type === 'blackhole' ? clampSpinVec(s) : vec3();
+    this.setVolume(this.volume);
+  }
+
   setVolume(volume: number): void {
-    this.volume = consistentVolume(this.type, this.mass, volume);
+    this.volume = consistentVolume(this.type, this.mass, volume, spinOf(this.spin));
     this.radius = radiusFromVolume(this.volume);
   }
 
@@ -154,6 +173,7 @@ export class CelestialBody {
       velocity: cloneVec(this.velocity),
       trailVisible: this.trailVisible,
       ...(this.linkId ? { linkId: this.linkId } : {}),
+      ...(this.isBlackHole && spinOf(this.spin) > 0 ? { spin: cloneVec(this.spin) } : {}),
     };
   }
 }

@@ -82,7 +82,15 @@ function bodyDef(v: unknown, path: string): BodyDefinition {
     velocity: vec(o.velocity, `${path}.velocity`),
     trailVisible: o.trailVisible === undefined ? true : bool(o.trailVisible, `${path}.trailVisible`),
     ...(type === 'wormhole' && o.linkId !== undefined ? { linkId: linkIdOf(o.linkId, `${path}.linkId`) } : {}),
+    ...(type === 'blackhole' && o.spin !== undefined ? { spin: spinOf(o.spin, `${path}.spin`) } : {}),
   };
+}
+
+/** Black-hole spin vector χ: a Kerr black hole needs |χ| ≤ 1 (beyond that there would be no horizon). */
+function spinOf(v: unknown, path: string): { x: number; y: number; z: number } {
+  const s = vec(v, path);
+  if (!(Math.hypot(s.x, s.y, s.z) <= 1)) fail(path, 'must have magnitude at most 1 (|χ| > 1 has no event horizon)');
+  return s;
 }
 
 function linkIdOf(v: unknown, path: string): string {

@@ -1,5 +1,8 @@
 import { CelestialBody } from '../objects/CelestialBody';
 import { createId } from '../objects/BodyFactory';
+import { C_LIGHT, G } from './constants';
+import { clampSpinVec } from './Kerr';
+import type { Vec3 } from './vector';
 
 export type CollisionMode = 'pass' | 'merge' | 'bounce';
 export const COLLISION_MODES: CollisionMode[] = ['pass', 'merge', 'bounce'];
@@ -12,8 +15,8 @@ export const COLLISION_MODE_LABELS: Record<CollisionMode, string> = {
 export interface MergeEvent {
   removed: [CelestialBody, CelestialBody];
   created: CelestialBody;
-  /** Mass (kg) the remnant of a black-hole merger lost to gravitational waves (binding energy / c²). */
-  bindingMass?: number;
+  /** Black-hole mergers with gravitational waves on: mass-energy radiated (kg, E/c²) over the whole coalescence. */
+  radiatedMass?: number;
 }
 
 export interface CollisionResult {
@@ -55,8 +58,30 @@ export function mergeBodies(a: CelestialBody, b: CelestialBody, id: string = cre
       z: a.velocity.z * wa + b.velocity.z * wb,
     },
     trailVisible: primary.trailVisible,
+    ...(primary.isBlackHole ? { spin: mergedSpin(a, b, m) } : {}),
   });
   return merged;
+}
+
+/**
+ * Spin of a black hole formed by a merger or by swallowing a body, from conservation of angular
+ * momentum: J = J₁ + J₂ + μ (r₂ − r₁) × (v₂ − v₁), with each hole's J = χ G m²/c; then
+ * χ = cJ/(GM²), limited to 0.998 (a horizon cannot spin faster: the excess is not absorbed).
+ * The gravitational-wave merger model replaces this for two black holes (see Simulation).
+ */
+export function mergedSpin(a: CelestialBody, b: CelestialBody, M = a.mass + b.mass): Vec3 {
+  const ja = (G * a.mass * a.mass) / C_LIGHT;
+  const jb = (G * b.mass * b.mass) / C_LIGHT;
+  const mu = (a.mass * b.mass) / M;
+  const r = { x: b.position.x - a.position.x, y: b.position.y - a.position.y, z: b.position.z - a.position.z };
+  const v = { x: b.velocity.x - a.velocity.x, y: b.velocity.y - a.velocity.y, z: b.velocity.z - a.velocity.z };
+  const J = {
+    x: ja * a.spin.x + jb * b.spin.x + mu * (r.y * v.z - r.z * v.y),
+    y: ja * a.spin.y + jb * b.spin.y + mu * (r.z * v.x - r.x * v.z),
+    z: ja * a.spin.z + jb * b.spin.z + mu * (r.x * v.y - r.y * v.x),
+  };
+  const k = C_LIGHT / (G * M * M);
+  return clampSpinVec({ x: J.x * k, y: J.y * k, z: J.z * k });
 }
 
 /**

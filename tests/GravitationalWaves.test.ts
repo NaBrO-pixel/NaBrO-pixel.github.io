@@ -7,6 +7,7 @@ import { EXAMPLES } from '../src/storage/examples';
 import { parseSaveJSON } from '../src/storage/SaveManager';
 import { restoreSimulation, snapshotSimulation } from '../src/storage/serialize';
 import { DEFAULT_SETTINGS } from '../src/settings';
+import { kerrRingdown } from '../src/physics/Kerr';
 import { body, def } from './helpers';
 
 const SUN = 1.989e30;
@@ -76,7 +77,10 @@ describe('Gravitational waves (2.5PN radiation reaction)', () => {
     const remnant = sim.bodies[0].mass / SUN;
     expect(remnant).toBeGreaterThan(60);
     expect(remnant).toBeLessThan(62.5);
-    expect(sim.bodies[0].radius).toBeCloseTo((2 * G * sim.bodies[0].mass) / (c * c), -1);
+    // …and spins (χ ≈ 0.68), so its horizon is the Kerr r₊ = GM/c² (1 + √(1 − χ²))
+    const chi = sim.bodies[0].spinMagnitude;
+    expect(chi).toBeGreaterThan(0.6);
+    expect(sim.bodies[0].radius).toBeCloseTo(((G * sim.bodies[0].mass) / (c * c)) * (1 + Math.sqrt(1 - chi * chi)), -1);
     // a few solar masses of energy are radiated (GW150914: about 3 M☉c²)
     expect(sim.radiatedEnergy / (SUN * c * c)).toBeGreaterThan(2);
     expect(sim.radiatedEnergy / (SUN * c * c)).toBeLessThan(5);
@@ -102,10 +106,12 @@ describe('Gravitational waves (2.5PN radiation reaction)', () => {
     expect(merged).toBe(true);
     const rd = sim.gwRingdown!;
     expect(rd).not.toBeNull();
-    const f = ringdownMode(sim.bodies[0].mass, G, c).frequency;
+    // Kerr mode of the spinning remnant: ≈ 280 Hz for 62 M☉ at χ ≈ 0.68 (higher than the 195 Hz of a non-spinning hole)
+    const f = kerrRingdown(sim.bodies[0].mass, sim.bodies[0].spinMagnitude, G, c).frequency;
     expect(rd.frequency).toBeCloseTo(f, 6);
-    expect(f).toBeGreaterThan(180); // ~200 Hz for a 61 M☉ remnant
-    expect(f).toBeLessThan(220);
+    expect(f).toBeGreaterThan(ringdownMode(sim.bodies[0].mass, G, c).frequency * 1.3);
+    expect(f).toBeGreaterThan(260);
+    expect(f).toBeLessThan(300);
     // the waveform is continuous: amplitude at the start of the ringdown ≈ last inspiral amplitude
     const h0 = sim.strainOnZ(D);
     const amp = (h: { plus: number; cross: number }) => Math.hypot(h.plus, h.cross);
@@ -124,7 +130,7 @@ describe('Gravitational waves (2.5PN radiation reaction)', () => {
     while (sim.time - t0 < 2 * rd.tau) sim.step();
     expect(amp(sim.strainOnZ(D)) / a0).toBeCloseTo(Math.exp(-(sim.time - t0) / rd.tau), 2);
     while (sim.ringingDown) sim.step();
-    expect(amp(sim.strainOnZ(D))).toBe(0);
+    expect(amp(sim.strainOnZ(D))).toBeLessThan(1e-60); // a single body: only rounding left
     sim.reset();
     expect(sim.gwRingdown).toBeNull();
   });

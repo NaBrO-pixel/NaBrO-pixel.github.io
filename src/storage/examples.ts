@@ -1,5 +1,5 @@
 import { Simulation } from '../physics/Simulation';
-import { G } from '../physics/constants';
+import { C_LIGHT, G } from '../physics/constants';
 import { DEFAULT_SETTINGS, type Settings } from '../settings';
 import { blackHoleVolume, type BodyDefinition } from '../objects/CelestialBody';
 import type { SaveData } from './SaveManager';
@@ -171,6 +171,35 @@ export const EXAMPLES: Example[] = [
         body('S2 (e = 0.3, 30°)', 'star', '#ffe08a', 15 * SUN.mass, 12 * SUN.volume, [-s2.ra, 0, 0], [0, -s2.va * Math.cos(inc), s2.va * Math.sin(inc)]),
       ];
       return build('Relativistic rosette orbit', zeroMomentum(defs), { timestep: 60, timeRate: 86400, relativity: true, trailMaxPoints: 15000, collisionMode: 'merge' });
+    },
+  },
+  {
+    name: 'Spinning black hole: frame dragging',
+    description:
+      'Three stars on circular orbits 20–30 GM/c² from a 4-million-solar-mass black hole spinning at χ = 0.95, with relativity on. The spinning hole drags space round with it (Lense–Thirring effect): the two tilted orbits swing round the spin axis, about 8° and 4° per lap, while the orbit in the equator stays put.',
+    build: () => {
+      const M = 4e6 * SUN.mass;
+      const GM = G * M;
+      const rg = GM / C_LIGHT ** 2;
+      const chi = 0.95;
+      // circular orbit at 1PN in these (harmonic) coordinates: v² = (GM/r)(1 − 4GM/(c²r)) / (1 − GM/(c²r))
+      const orbitAt = (k: number, incDeg: number, phase: number, name: string, color: string): BodyDefinition => {
+        const r = k * rg;
+        const x = rg / r;
+        const v = Math.sqrt(((GM / r) * (1 - 4 * x)) / (1 - x));
+        const inc = (incDeg * Math.PI) / 180;
+        const c = Math.cos(phase), sn = Math.sin(phase);
+        // position in the XY plane at angle `phase`, velocity tilted about the position vector by `inc`
+        return body(name, 'star', color, SUN.mass, SUN.volume, [r * c, r * sn, 0], [-v * sn * Math.cos(inc), v * c * Math.cos(inc), v * Math.sin(inc)]);
+      };
+      const bh = { ...body('Kerr black hole (χ = 0.95)', 'blackhole', '#ffb35c', M, blackHoleVolume(M, chi), [0, 0, 0], [0, 0, 0]), spin: { x: 0, y: 0, z: chi } };
+      const defs = [
+        bh,
+        orbitAt(20, 60, 0, 'Star A (tilted 60°)', '#9cc8ff'),
+        orbitAt(30, 120, 2.1, 'Star B (tilted 120°, retrograde)', '#ff9cc8'),
+        orbitAt(25, 0, 4.2, 'Star C (in the equator)', '#ffe08a'),
+      ];
+      return build('Spinning black hole: frame dragging', zeroMomentum(defs), { timestep: 10, timeRate: 3600, relativity: true, trailMaxPoints: 20000, collisionMode: 'merge' });
     },
   },
   {

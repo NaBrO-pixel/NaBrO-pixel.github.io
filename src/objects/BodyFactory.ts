@@ -59,6 +59,7 @@ export function cloneDefinition(def: BodyDefinition, overrides: Partial<BodyDefi
     ...def,
     position: cloneVec(def.position),
     velocity: cloneVec(def.velocity),
+    ...(def.spin ? { spin: cloneVec(def.spin) } : {}),
     ...overrides,
   };
 }

@@ -77,7 +77,10 @@ export class App {
       for (const r of e.removed) this.trails.remove(r.id);
       if (this.selectedId === a.id || this.selectedId === b.id) this.selectedId = e.created.id;
       if (this.followId === a.id || this.followId === b.id) this.followId = e.created.id;
-      const lost = e.bindingMass ? `; ${formatNumber(e.bindingMass / 1.989e30, 3)} M☉ lighter than the pair: the orbit's binding energy, carried off by gravitational waves` : '';
+      const chi = e.created.spinMagnitude;
+      const lost = e.radiatedMass
+        ? `; ${formatNumber(e.radiatedMass / 1.989e30, 3)} M☉ radiated as gravitational waves, remnant spin χ = ${formatNumber(chi, 3)}`
+        : e.created.isBlackHole && chi > 0.001 ? `; spin χ = ${formatNumber(chi, 3)}` : '';
       toast(`${a.name} and ${b.name} merged (mass ${formatNumber(e.created.mass, 4)} kg${lost}).`, 'info', lost ? 5000 : 3500);
       this.stats.resetReference();
       this.changed = true;

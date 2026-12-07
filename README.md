@@ -56,6 +56,17 @@ paid services.
   Anything that reaches the horizon is swallowed in every collision mode: mass and momentum are conserved and the
   horizon grows. Because horizons are tiny, capture uses the closest approach during each step, so fast bodies
   cannot skip past it. Black holes are drawn as a black core with an accretion disc and photon ring.
+- **Spinning (Kerr) black holes**: a black hole can be given a spin χ = cJ/(GM²) between 0 and 0.998 and an axis (tilt and
+  azimuth) when creating or editing it. The horizon becomes r₊ = (GM/c²)(1 + √(1 − χ²)), and the properties panel shows the
+  ergosphere, the prograde ISCO (Bardeen–Press–Teukolsky) and its accretion efficiency, the horizon angular velocity, the
+  irreducible mass and extractable rotational energy, the Kerr ringdown mode and the Hawking temperature. With Relativity
+  on, spin enters the motion through the 1.5PN spin–orbit acceleration (Kidder 1995), which drags orbits round the spin
+  axis (Lense–Thirring: nodes advance at 2GJ/(c²a³(1−e²)^{3/2})), and spins precess (geodetic/spin–orbit precession about
+  the total angular momentum, magnitude kept exactly). Mergers of two black holes give a remnant whose spin and radiated
+  energy come from numerical-relativity fits (Barausse–Rezzolla 2009, Barausse–Morozova–Rezzolla 2012): two equal,
+  non-spinning holes give χ ≈ 0.69 and radiate ≈ 4.8% of their mass, as for GW150914; other mergers conserve angular
+  momentum into the spin. The ergosphere (oblate wireframe) and spin axis are drawn, and the disc lies in the equator
+  at the ISCO.
 - **Wormholes** (speculative): choosing *Wormhole* creates two linked mouths (the second at an "Exit mouth position").
   A body whose centre passes through either throat comes out of the other mouth with the same velocity relative to the
   mouth, travelling in the same direction. Mouths have mass and move under gravity, never collide with anything, are
@@ -86,7 +97,8 @@ paid services.
   with strict validation: imported files are only parsed as data, never executed.
 - Examples: Sun–Earth–Moon, inner solar system, binary star with planet, figure-eight three-body orbit,
   inclined orbits, a black hole with stars (one of them is swallowed), a relativistic rosette orbit around a
-  supermassive black hole, a binary black hole merger driven by gravitational waves, a wormhole between Earth's and a Mars-like orbit, and a 100-body disc.
+  supermassive black hole, frame dragging by a spinning black hole (χ = 0.95, with an inclined, a retrograde and an
+  equatorial star), a binary black hole merger driven by gravitational waves, a wormhole between Earth's and a Mars-like orbit, and a 100-body disc.
 
 **Interface**
 - Top bar (File / View / Settings / Help), a collapsible bodies list with search, a properties panel, a statistics
@@ -137,6 +149,7 @@ npm run test       # Vitest physics/unit tests
 | `BodyFactory.test.ts` | Scientific-notation parsing, density/radius, body at (1e8, 0, 0) (TEST 2), validation |
 | `BlackHole.test.ts` | Horizon radius 2GM/c², volume following mass, capture in every mode with conserved mass/momentum, swept capture, example run, save/load |
 | `Relativity.test.ts` | Mercury's 43″/century and strong-field precession vs 6πGM/(c²p), momentum conservation, exact Newtonian results with relativity off, clock rates (special and gravitational), proper time, rosette example |
+| `Spin.test.ts` | Kerr horizon, ergosphere, ISCO, Ω_H, irreducible mass, Hawking temperature, Kerr ringdown, merger fits (equal mass, GW150914, aligned vs anti-aligned, symmetry), angular momentum into spin, Lense–Thirring node and periapsis rates, momentum conservation, spin precession about J, save/load and validation, frame-dragging example |
 | `GravitationalWaves.test.ts` | Peters power, da/dt, merger time vs (5/256)c⁵a⁴/(G³m₁m₂M), energy balance, momentum conservation, strain amplitude and phase, remnant mass, ringdown mode (frequency, damping, continuity), off by default, save/load, merger example |
 | `Wormhole.test.ts` | Transport with relative velocity kept, swept detection, no collisions, unlinked mouths inert, save/load and broken links, RESET, example jump from 1 AU to ~1.6 AU |
 | `SaveManager.test.ts` | Save/load round trip of all properties and settings (TEST 10), localStorage slots, rejecting malformed or malicious files |
@@ -208,15 +221,15 @@ tests/                    Vitest unit tests
   be under-resolved; use softening or merge mode for such cases.
 - **Trajectories** are in the inertial frame (a followed body's trail is not drawn relative to it). Points are stored
   when the direction of motion has turned by 0.5°, and at least every 100 steps.
-- **Relativity** is 1PN only: no light bending or lensing, no higher orders (gravitational waves are a separate option), and
+- **Relativity** is 1PN plus the 1.5PN spin–orbit term: no light bending or lensing, no spin–spin (2PN) or higher terms
+  (gravitational waves are a separate option), and
   the per-pair terms omit corrections of order m₁m₂/(m₁+m₂)². It is accurate while v ≪ c and r ≫ GM/c²; very close
   to a black hole (where speeds approach c) it is only qualitative. The velocity-dependent force is integrated with a
   predicted velocity, so that step is no longer exactly symplectic. Off by default, so plain Newtonian runs are unchanged.
 - **Gravitational waves** use the leading-order (2.5PN) radiation reaction and quadrupole strain only. The merger is
-  the moment the horizons touch, with no plunge phase. The ringdown is the non-rotating (Schwarzschild) mode, although
-  real remnants spin (GW150914's rings at ~250 Hz), and it only appears in the strain chart; the remnant gets no recoil
-  kick. The remnant's mass deficit is the Newtonian binding energy at contact, which includes the binding the pair
-  already had at t = 0, so it is slightly more than the energy radiated during the run. With Relativity on as well, an inspiral is right until the last few orbits, but the final
+  the moment the horizons touch, with no plunge phase. The remnant's mass and spin come from numerical-relativity fits
+  rather than from the simulated inspiral, the ringdown is a fitted Kerr fundamental mode that only appears in the strain
+  chart, and the remnant gets no recoil kick. With Relativity on as well, an inspiral is right until the last few orbits, but the final
   plunge (below ~4GM/c²) is not reliable and can fling the bodies apart. The strain is computed for one observer on the
   +Z axis, and the radiation is not delayed by the travel time to the observer. Off by default.
 - **Wormholes** are not established physics: general relativity has wormhole solutions, but none is known to exist or
@@ -225,5 +238,9 @@ tests/                    Vitest unit tests
 - **Black holes** use the same gravity as everything else (Newtonian, plus 1PN and radiation reaction when those are on):
   no light bending, and no tidal disruption; a star touching the horizon is swallowed whole.
   The disc and photon ring are decoration only.
+- **Spin** only affects motion with Relativity on, and only through the leading spin–orbit term: frame dragging is
+  accurate far from the hole (the next-order correction is ~8% at 100 GM/c², ~2% at 400 GM/c²) and qualitative close
+  in. Spin precession comes from spin–orbit coupling only. Stars and planets have no spin. The spin is not restored
+  by the instability rollback.
 - **Merging** gives the new body the name and colour of the heavier body, and the trails of the original bodies are removed.
 - Bodies added at t > 0 use their state at creation as their initial condition for RESET.
