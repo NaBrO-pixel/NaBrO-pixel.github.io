@@ -1,3 +1,4 @@
+import { PHOTON_SPHERE, shadowRadius } from '../physics/LightBending';
 import { BODY_TYPES, BODY_TYPE_LABELS, densityOf, radiusFromVolume, type BodyType, type CelestialBody } from '../objects/CelestialBody';
 import type { BodyPatch } from '../physics/Simulation';
 import { clear, h, icon, setText } from './dom';
@@ -167,6 +168,8 @@ export class PropertiesPanel {
               ['axis', 'Spin axis (tilt, azimuth)'],
               ['ergo', 'Ergosphere (equator)'],
               ['isco', 'ISCO prograde / retrograde'],
+              ['photon', 'Photon sphere 3GM/c²'],
+              ['shadow', 'Shadow radius 3√3 GM/c²'],
               ['eff', 'Disc efficiency 1 − Ẽ_isco'],
               ['omegaH', 'Horizon rotation Ω_H'],
               ['mirr', 'Irreducible mass'],
@@ -230,6 +233,9 @@ export class PropertiesPanel {
       t('axis', chi > 0 ? `${formatNumber((Math.acos(Math.max(-1, Math.min(1, sp.z / chi))) * 180) / Math.PI, 4)}°, ${formatNumber((Math.atan2(sp.y, sp.x) * 180) / Math.PI, 4)}°` : '—');
       t('ergo', `${formatNumber(ergosphereRadius(b.mass, chi, Math.PI / 2, G, C_LIGHT), 5)} m`);
       t('isco', `${formatNumber(iscoRadiusRg(chi) * rg, 4)} / ${formatNumber(iscoRadiusRg(-chi) * rg, 4)} m`);
+      // light bending (Schwarzschild values: spin makes the shadow slightly lopsided, not modelled)
+      t('photon', `${formatNumber(PHOTON_SPHERE * rg, 4)} m`);
+      t('shadow', `${formatNumber(shadowRadius(b.mass, G, C_LIGHT), 4)} m`);
       t('eff', `${formatNumber((1 - iscoEnergy(chi)) * 100, 3)} % of rest mass`);
       const om = horizonAngularVelocity(b.mass, chi, G, C_LIGHT);
       t('omegaH', chi > 0 ? `${formatNumber(om, 4)} rad/s (${formatNumber(om / (2 * Math.PI), 4)} turns/s)` : '0');

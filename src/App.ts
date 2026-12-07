@@ -8,6 +8,8 @@ import { BodyRenderer } from './rendering/BodyRenderer';
 import type { ViewPreset } from './rendering/CameraController';
 import { PlacementController } from './rendering/PlacementController';
 import { SceneManager } from './rendering/SceneManager';
+import type { Lens } from './rendering/LensingPass';
+import { C_LIGHT, G } from './physics/constants';
 import { TrajectoryRenderer } from './rendering/TrajectoryRenderer';
 import { VectorRenderer, VECTOR_COLORS } from './rendering/VectorRenderer';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
@@ -67,10 +69,13 @@ export class App {
   constructor() {
     this.scene = new SceneManager($('viewport'), $('gizmo-anchor'));
     const s3 = this.scene.scene;
-    this.trails = new TrajectoryRenderer(s3, this.settings.trailMaxPoints);
-    this.bodyRenderer = new BodyRenderer(s3);
-    this.vectors = new VectorRenderer(s3);
-    this.placement = new PlacementController(s3);
+    // Visual aids (trails, vectors, placement guides, decorations) go in the overlay, drawn after the
+    // gravitational-lensing pass: only bodies and the background stars are real light sources to bend.
+    const aids = this.scene.overlay;
+    this.trails = new TrajectoryRenderer(aids, this.settings.trailMaxPoints);
+    this.bodyRenderer = new BodyRenderer(s3, aids);
+    this.vectors = new VectorRenderer(aids);
+    this.placement = new PlacementController(aids);
 
     this.sim.onMerge = (e) => {
       const [a, b] = e.removed;
@@ -182,7 +187,7 @@ export class App {
     });
     this.stats = new StatisticsPanel($('stats-panel'));
     this.gwPanel = new GravitationalWavePanel($('gw-panel'), () => this.setSetting('showGwPanel', false));
-    this.gwWaves = new GravitationalWaveRenderer(this.scene.scene);
+    this.gwWaves = new GravitationalWaveRenderer(this.scene.overlay);
     this.stats.onClose = () => this.setSetting('showStats', false);
 
     new TopBar(
@@ -678,6 +683,9 @@ export class App {
     this.scene.camera.setZoomSensitivity(s.zoomSensitivity);
     this.scene.setGridVisible(s.showGrid);
     this.scene.setAxesVisible(s.showAxes);
+    this.scene.setStarsVisible(s.showStars);
+    this.scene.lensingEnabled = s.lensing;
+    this.bodyRenderer.showLightRays = s.showLightRays;
     $('stats-panel').hidden = !s.showStats;
     $('gw-panel').hidden = !(s.gravitationalWaves && s.showGwPanel);
     if (!s.gravitationalWaves) {
@@ -729,6 +737,9 @@ export class App {
       toggle('Acceleration vectors', 'showAcceleration'),
       toggle('Gravitational force vectors', 'showForce'),
       toggle('Object labels', 'showLabels'),
+      toggle('Background stars', 'showStars'),
+      toggle('Gravitational lensing (light bending)', 'lensing'),
+      toggle('Light rays around black holes', 'showLightRays'),
       { separator: true, label: '' },
       { label: 'Reset view', action: () => this.setView('reset') },
       { label: 'Top view', action: () => this.setView('top') },
@@ -930,6 +941,16 @@ export class App {
     this.vectors.update(sim.bodies, this.bodyRenderer.renderState, s, cam.distance);
     this.placement.update(cam, vh, s.minBodyPixels);
     this.gwWaves.update(sim.time + sim.interpolationAlpha * sim.params.dt, this.waveSource(), s.gravitationalWaves);
+    // black holes bend the light passing them: lens the view with their (interpolated) positions
+    const lenses: Lens[] = [];
+    if (s.lensing) {
+      for (const b of sim.bodies) {
+        if (!b.isBlackHole) continue;
+        const st = this.bodyRenderer.renderState.get(b.id);
+        if (st) lenses.push({ position: st.position, rg: (G * b.mass) / (C_LIGHT * C_LIGHT) });
+      }
+    }
+    this.scene.lenses = lenses;
     this.scene.render();
 
     this.uiAccum -= realDt;

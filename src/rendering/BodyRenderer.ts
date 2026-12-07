@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import type { CelestialBody } from '../objects/CelestialBody';
 import { iscoRadiusRg } from '../physics/Kerr';
+import { CRITICAL_IMPACT, tracePhoton } from '../physics/LightBending';
 import type { CameraController } from './CameraController';
 import { accretionDiskTexture, glowTexture, photonRingTexture, ringTexture } from './textures';
 
@@ -15,6 +16,8 @@ interface BodyVisual {
   /** Black holes only: ergosphere shell and spin axis (hidden while the hole does not rotate). */
   ergo: THREE.Mesh | null;
   axis: THREE.Line | null;
+  /** Black holes only: fan of exact light paths (shown with View → Light rays). */
+  rays: THREE.LineSegments | null;
   /** Wormholes only: camera-facing swirl and rim. */
   swirl: THREE.Sprite | null;
   rim: THREE.Sprite | null;
@@ -32,6 +35,37 @@ const q = new THREE.Quaternion();
 const qz = new THREE.Quaternion();
 const eul = new THREE.Euler(0, 0, 0, 'XYZ');
 
+/** Half-width of the light-ray fan, in GM/c². */
+const FAN_R = 30;
+let fanGeom: THREE.BufferGeometry | null = null;
+/**
+ * Light rays arriving from the left (−x) past a hole at the origin, in GM/c² units, traced along
+ * exact Schwarzschild null geodesics: impact parameters on both sides, crowded round the shadow
+ * edge b_c = 3√3 so that the captured rays, the ones looping round the photon sphere and the
+ * gently bent ones are all visible. Captured rays are coloured red, escaping ones yellow-white.
+ */
+function lightFanGeometry(): THREE.BufferGeometry {
+  if (fanGeom) return fanGeom;
+  const bc = CRITICAL_IMPACT;
+  const bs = [1.5, 3.5, 0.99 * bc, 1.001 * bc, 1.03 * bc, 1.3 * bc, 2 * bc, 3.2 * bc];
+  const pos: number[] = [];
+  const col: number[] = [];
+  for (const sign of [1, -1]) {
+    for (const b of bs) {
+      const { points, captured } = tracePhoton({ x: -FAN_R, y: sign * b, z: 0 }, { x: 1, y: 0, z: 0 }, FAN_R * 1.05);
+      const c = captured ? [1, 0.35, 0.25] : [1, 0.93, 0.6];
+      for (let i = 3; i < points.length; i += 3) {
+        pos.push(points[i - 3], points[i - 2], points[i - 1], points[i], points[i + 1], points[i + 2]);
+        col.push(...c, ...c);
+      }
+    }
+  }
+  fanGeom = new THREE.BufferGeometry();
+  fanGeom.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  fanGeom.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  return fanGeom;
+}
+
 /**
  * Renders each body as a real Three.js sphere at its (interpolated) physics position.
  * Geometry is shared between all bodies. Bodies that would be smaller than a few pixels are drawn
@@ -39,6 +73,11 @@ const eul = new THREE.Euler(0, 0, 0, 'XYZ');
  */
 export class BodyRenderer {
   readonly group = new THREE.Group();
+  /**
+   * Decorations (star glows; black holes' disc, photon ring, ergosphere, spin axis, light rays): drawn after the
+   * gravitational-lensing pass, so they are not mistaken for distant background and lensed.
+   */
+  readonly overlayGroup = new THREE.Group();
   private visuals = new Map<string, BodyVisual>();
   private geomHigh = new THREE.SphereGeometry(1, 48, 32);
   private geomLow = new THREE.SphereGeometry(1, 20, 14);
@@ -55,15 +94,18 @@ export class BodyRenderer {
   private ambient: THREE.AmbientLight;
   /** Rendered position and display radius of each body for the current frame. */
   readonly renderState = new Map<string, { position: THREE.Vector3; displayRadius: number }>();
+  /** Draw the light-ray fan round black holes (View → Light rays around black holes). */
+  showLightRays = false;
 
-  constructor(scene: THREE.Scene) {
+  constructor(scene: THREE.Scene, overlay: THREE.Scene = scene) {
     scene.add(this.group);
+    overlay.add(this.overlayGroup);
     this.selection = new THREE.Sprite(
       new THREE.SpriteMaterial({ map: ringTexture(), color: 0x7cc4ff, transparent: true, depthTest: false, opacity: 0.9 }),
     );
     this.selection.visible = false;
     this.selection.renderOrder = 10;
-    scene.add(this.selection);
+    overlay.add(this.selection);
     this.ambient = new THREE.AmbientLight(0xffffff, 0.35);
     scene.add(this.ambient);
     this.headlight = new THREE.DirectionalLight(0xffffff, 1.6);
@@ -101,18 +143,19 @@ export class BodyRenderer {
         new THREE.SpriteMaterial({ map: glowTexture(), color, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending }),
       );
       glow.userData.isGlow = true;
-      this.group.add(glow);
+      this.overlayGroup.add(glow);
     }
     let disk: THREE.Mesh | null = null;
     let photon: THREE.Mesh | null = null;
     let ergo: THREE.Mesh | null = null;
     let axis: THREE.Line | null = null;
+    let rays: THREE.LineSegments | null = null;
     if (bh) {
       disk = new THREE.Mesh(
         this.diskGeom,
         new THREE.MeshBasicMaterial({ map: accretionDiskTexture(), color, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }),
       );
-      this.group.add(disk);
+      this.overlayGroup.add(disk);
       // camera-facing, but a subdivided plane rather than a sprite: a single large quad is
       // clipped by the logarithmic depth buffer when it is big compared with the camera distance
       photon = new THREE.Mesh(
@@ -120,7 +163,7 @@ export class BodyRenderer {
         new THREE.MeshBasicMaterial({ map: photonRingTexture(), color: color.clone().lerp(new THREE.Color(0xffffff), 0.45), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }),
       );
       photon.frustumCulled = false;
-      this.group.add(photon);
+      this.overlayGroup.add(photon);
       ergo = new THREE.Mesh(
         this.ergoGeom,
         new THREE.MeshBasicMaterial({ color: color.clone().lerp(new THREE.Color(0x9bd7ff), 0.6), wireframe: true, transparent: true, opacity: 0.22, depthWrite: false }),
@@ -128,7 +171,10 @@ export class BodyRenderer {
       axis = new THREE.Line(this.axisGeom, new THREE.LineBasicMaterial({ color: 0x9bd7ff, transparent: true, opacity: 0.7, depthWrite: false }));
       ergo.frustumCulled = false;
       axis.frustumCulled = false;
-      this.group.add(ergo, axis);
+      rays = new THREE.LineSegments(lightFanGeometry(), new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.75, depthWrite: false }));
+      rays.frustumCulled = false;
+      rays.visible = false;
+      this.overlayGroup.add(ergo, axis, rays);
     }
     let swirl: THREE.Sprite | null = null;
     let rim: THREE.Sprite | null = null;
@@ -154,7 +200,7 @@ export class BodyRenderer {
     label.center.set(-0.08, 1.15);
     mesh.add(label);
     this.group.add(mesh);
-    return { mesh, material, glow, disk, photon, ergo, axis, swirl, rim, label, labelText: text, type: body.type, color: body.color, name: body.name };
+    return { mesh, material, glow, disk, photon, ergo, axis, rays, swirl, rim, label, labelText: text, type: body.type, color: body.color, name: body.name };
   }
 
   private disposeVisual(v: BodyVisual): void {
@@ -163,20 +209,20 @@ export class BodyRenderer {
     v.label.element.remove();
     v.material.dispose();
     if (v.glow) {
-      this.group.remove(v.glow);
+      this.overlayGroup.remove(v.glow);
       v.glow.material.dispose();
     }
     if (v.disk) {
-      this.group.remove(v.disk);
+      this.overlayGroup.remove(v.disk);
       (v.disk.material as THREE.Material).dispose();
     }
     if (v.photon) {
-      this.group.remove(v.photon);
+      this.overlayGroup.remove(v.photon);
       (v.photon.material as THREE.Material).dispose();
     }
-    for (const o of [v.ergo, v.axis]) {
+    for (const o of [v.ergo, v.axis, v.rays]) {
       if (!o) continue;
-      this.group.remove(o);
+      this.overlayGroup.remove(o);
       (o.material as THREE.Material).dispose();
     }
     for (const s of [v.swirl, v.rim]) {
@@ -267,6 +313,15 @@ export class BodyRenderer {
         v.photon.quaternion.copy(camQ);
         // the plane is 2 × 2 units: half the old sprite's scale gives the same size
         v.photon.scale.setScalar(7.2 * u * (enlarged ? 3.2 / 7.2 : 1));
+        if (v.rays) {
+          // the fan lies in the plane facing the camera, light arriving from the left of the screen
+          v.rays.visible = this.showLightRays;
+          if (v.rays.visible) {
+            v.rays.position.copy(tmp);
+            v.rays.quaternion.copy(camQ);
+            v.rays.scale.setScalar(u);
+          }
+        }
         if (chi > 0.01) {
           // the disc lies in the hole's equator and turns with it
           const ax = tmp2.set(b.spin.x, b.spin.y, b.spin.z).normalize();

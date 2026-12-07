@@ -41,6 +41,12 @@ export interface Settings {
   showStats: boolean;
   /** Show the gravitational-wave monitor while gravitational waves are on. */
   showGwPanel: boolean;
+  /** Bend the view round black holes (gravitational lensing, exact Schwarzschild deflection). */
+  lensing: boolean;
+  /** Faint background stars (they show the lensing). */
+  showStars: boolean;
+  /** Draw a fan of exact light paths (null geodesics) round each black hole. */
+  showLightRays: boolean;
   /** Multiplier for mouse-wheel and pinch zoom speed (lower = gentler). */
   zoomSensitivity: number;
 }
@@ -74,6 +80,9 @@ export const DEFAULT_SETTINGS: Settings = {
   lowQuality: false,
   showStats: false,
   showGwPanel: true,
+  lensing: true,
+  showStars: true,
+  showLightRays: false,
   zoomSensitivity: COARSE_POINTER ? 0.45 : 0.8,
 };
 

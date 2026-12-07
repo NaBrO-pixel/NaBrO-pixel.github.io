@@ -74,6 +74,17 @@ paid services.
   inside the top of the effective-potential barrier, r = (ℓ²/2)(1 − √(1 − 12/ℓ²)) GM/c² (between the photon sphere at 3
   and the ISCO at 6), falls in; with ℓ² < 12 there is no barrier and the limit is the ISCO. So a body arriving from far
   away with ℓ < 4 is captured even though Newtonian gravity would let it swing past.
+- **Light bending around black holes** (View menu, on by default): the view is gravitationally lensed. Light
+  follows exact Schwarzschild null geodesics, d²u/dφ² + u = 3u² (u = GM/(c²r)): rays passing closer than the critical
+  impact parameter 3√3 GM/c² fall in, so every black hole casts a black **shadow** 2.6 times the size of its horizon,
+  edged by the photon sphere at 3GM/c²; rays passing further out are turned towards the hole by the exact deflection
+  angle α(b) (an elliptic integral, computed by quadrature and tabulated for the GPU), which tends to 4GM/(c²b) far
+  away (1.75″ for light grazing the Sun) and grows without bound near the shadow edge, where light loops round the
+  hole. Each pixel's view ray is bent where it passes the hole and followed to what it reaches, using the depth
+  buffer, so background stars and bodies behind a black hole are seen distorted, stretched into arcs and, when aligned,
+  into Einstein rings. Faint background stars (View → Background stars) make this visible. View → Light rays around
+  black holes draws a fan of exact light paths past each hole: captured rays (red), rays winding round the photon
+  sphere, and gently bent ones. The properties panel shows the photon sphere and shadow radius.
 - **Wormholes** (speculative): choosing *Wormhole* creates two linked mouths (the second at an "Exit mouth position").
   A body whose centre passes through either throat comes out of the other mouth with the same velocity relative to the
   mouth, travelling in the same direction. Mouths have mass and move under gravity, never collide with anything, are
@@ -158,6 +169,7 @@ npm run test       # Vitest physics/unit tests
 | `Relativity.test.ts` | Mercury's 43″/century and strong-field precession vs 6πGM/(c²p), momentum conservation, exact Newtonian results with relativity off in the engine, clock rates (special and gravitational), proper time, rosette example |
 | `Spin.test.ts` | Kerr horizon, ergosphere, ISCO, Ω_H, irreducible mass, Hawking temperature, Kerr ringdown, merger fits (equal mass, GW150914, aligned vs anti-aligned, symmetry), angular momentum into spin, Lense–Thirring node and periapsis rates, momentum conservation, spin precession about J, save/load and validation, frame-dragging example |
 | `Plunge.test.ts` | Relativity on by default, forced on for old saves and in every example; plunge radius vs the Schwarzschild effective potential (ISCO, marginally bound orbit, photon sphere); capture below ℓ = 4 that Newtonian gravity would miss; a flyby above it survives |
+| `LightBending.test.ts` | Shadow 3√3 GM/c², turning point, weak-field 4GM/(c²b) and the Sun's 1.75″, next-order term, strong-field log divergence (Bozza), traced geodesics vs the exact deflection and capture at b_c, photon-sphere loop, Einstein ring, the shader table |
 | `GravitationalWaves.test.ts` | Peters power, da/dt, merger time vs (5/256)c⁵a⁴/(G³m₁m₂M), energy balance, momentum conservation, strain amplitude and phase, remnant mass, ringdown mode (frequency, damping, continuity), off by default, save/load, merger example |
 | `Wormhole.test.ts` | Transport with relative velocity kept, swept detection, no collisions, unlinked mouths inert, save/load and broken links, RESET, example jump from 1 AU to ~1.6 AU |
 | `SaveManager.test.ts` | Save/load round trip of all properties and settings (TEST 10), localStorage slots, rejecting malformed or malicious files |
@@ -229,7 +241,7 @@ tests/                    Vitest unit tests
   be under-resolved; use softening or merge mode for such cases.
 - **Trajectories** are in the inertial frame (a followed body's trail is not drawn relative to it). Points are stored
   when the direction of motion has turned by 0.5°, and at least every 100 steps.
-- **Relativity** is 1PN plus the 1.5PN spin–orbit term: no light bending or lensing, no spin–spin (2PN) or higher terms
+- **Relativity** in the motion is 1PN plus the 1.5PN spin–orbit term: no spin–spin (2PN) or higher terms
   (gravitational waves are a separate option), and
   the per-pair terms omit corrections of order m₁m₂/(m₁+m₂)². It is accurate while v ≪ c and r ≫ GM/c²; very close
   to a black hole (where speeds approach c) it is only qualitative. The velocity-dependent force is integrated with a
@@ -245,8 +257,14 @@ tests/                    Vitest unit tests
   to be traversable. The jump is a game mechanic: it conserves neither momentum nor energy, and a body's trail
   restarts at the exit.
 - **Black holes** use the same gravity as everything else (Newtonian plus 1PN, and radiation reaction when that is on):
-  no light bending, and no tidal disruption; a star that touches the horizon or passes the plunge radius is swallowed whole.
-  The disc and photon ring are decoration only.
+  no tidal disruption; a star that touches the horizon or passes the plunge radius is swallowed whole.
+  The disc and photon ring are decoration only, and are drawn unlensed.
+- **Light bending** is a rendering effect: it bends what you see, not the motion of bodies (light has no effect on
+  them). It uses the non-spinning (Schwarzschild) geometry, so a spinning hole's shadow is not flattened on one side;
+  each pixel is bent by the black hole that deflects it most (no multiple lensing); the bend is applied where the ray
+  passes the hole (exact for distant sources, approximate for things only a few GM/c² behind it); light deflected by
+  more than ~90°, or that would come from off screen, shows the empty background. Visual aids (grid, axes,
+  trajectories, vectors, glows) are not lensed. Lensing runs only while a shadow is at least half a pixel across.
 - **Spin** affects motion only through the leading spin–orbit term: frame dragging is
   accurate far from the hole (the next-order correction is ~8% at 100 GM/c², ~2% at 400 GM/c²) and qualitative close
   in. Spin precession comes from spin–orbit coupling only. Stars and planets have no spin. The spin is not restored

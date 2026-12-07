@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import { AdaptiveGrid } from './AdaptiveGrid';
 import { CameraController } from './CameraController';
+import { LensingPass, type Lens } from './LensingPass';
 import { OrientationGizmo } from './OrientationGizmo';
 
 /** X/Y/Z axes through the origin, scaled to always reach well past the view. */
@@ -57,6 +58,43 @@ class WorldAxes {
 }
 
 /**
+ * Faint background stars, fixed directions on the sky (far beyond every body): they make the
+ * gravitational lensing of black holes visible. Deterministic (seeded) positions.
+ */
+class StarField {
+  readonly points: THREE.Points;
+
+  constructor(count = 3500) {
+    let seed = 12345;
+    const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+    const pos = new Float32Array(count * 3);
+    const col = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      const z = 2 * rnd() - 1;
+      const ph = 2 * Math.PI * rnd();
+      const s = Math.sqrt(1 - z * z);
+      pos.set([s * Math.cos(ph), s * Math.sin(ph), z], i * 3);
+      // mostly faint, a few bright; slightly blue or yellow
+      const m = 0.18 + 0.82 * Math.pow(rnd(), 6);
+      const tint = rnd();
+      col.set([m * (0.85 + 0.15 * tint), m * 0.92, m * (1 - 0.15 * tint)], i * 3);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    this.points = new THREE.Points(g, new THREE.PointsMaterial({ size: 1.6, sizeAttenuation: false, vertexColors: true, depthWrite: true, transparent: false }));
+    this.points.frustumCulled = false;
+    this.points.renderOrder = -1;
+  }
+
+  /** Keeps the sphere centred on the camera, just inside the far plane. */
+  update(camera: THREE.Camera, far: number): void {
+    this.points.position.copy(camera.position);
+    this.points.scale.setScalar(far * 0.5);
+  }
+}
+
+/**
  * Owns the WebGL renderer, the scene, cameras, grid, axes, orientation gizmo and label renderer.
  * Uses a logarithmic depth buffer so objects from metres to astronomical distances render correctly.
  */
@@ -64,9 +102,16 @@ export class SceneManager {
   readonly renderer: THREE.WebGLRenderer;
   readonly labelRenderer: CSS2DRenderer;
   readonly scene = new THREE.Scene();
+  /** Drawn after the main scene (and after lensing), depth-tested against it. */
+  readonly overlay = new THREE.Scene();
   readonly camera: CameraController;
   readonly grid = new AdaptiveGrid();
   private axes = new WorldAxes();
+  private stars = new StarField();
+  private lensing = new LensingPass();
+  /** Black holes to lens the view with (set each frame); lensing is off when empty. */
+  lenses: Lens[] = [];
+  lensingEnabled = true;
   private gizmo = new OrientationGizmo();
   width = 1;
   height = 1;
@@ -82,7 +127,8 @@ export class SceneManager {
     this.labelRenderer.domElement.className = 'label-layer';
     container.appendChild(this.labelRenderer.domElement);
     this.camera = new CameraController(this.renderer.domElement);
-    this.scene.add(this.grid.group, this.axes.group);
+    this.scene.add(this.stars.points);
+    this.overlay.add(this.grid.group, this.axes.group);
     const ro = new ResizeObserver(() => this.resize());
     ro.observe(container);
     this.resize();
@@ -100,6 +146,8 @@ export class SceneManager {
     this.height = h;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.pixelRatioCap));
     this.renderer.setSize(w, h, false);
+    const pr = this.renderer.getPixelRatio();
+    this.lensing.setSize(Math.round(w * pr), Math.round(h * pr));
     this.labelRenderer.setSize(w, h);
     this.camera.setSize(w, h);
   }
@@ -110,6 +158,13 @@ export class SceneManager {
 
   setAxesVisible(v: boolean): void {
     this.axes.visible = v;
+  }
+
+  private starsWanted = true;
+
+  /** Background stars (not drawn with the orthographic camera, where a sky at infinity has no image). */
+  setStarsVisible(v: boolean): void {
+    this.starsWanted = v;
   }
 
   /** Normalised device coordinates for a client-space pointer position. */
@@ -130,8 +185,15 @@ export class SceneManager {
     this.grid.update(cam.target, d);
     this.axes.update(cam.target, d);
     this.renderer.setViewport(0, 0, this.width, this.height);
+    const c = cam.camera;
+    const far = cam.isOrtho ? Math.abs(cam.orthographic.far) : cam.perspective.far;
+    this.stars.points.visible = this.starsWanted && !cam.isOrtho;
+    this.stars.update(c, far);
     this.renderer.clear();
-    this.renderer.render(this.scene, cam.camera);
+    if (this.lensingEnabled && this.lenses.length > 0 && this.lensing.prepare(this.lenses, c, cam.isOrtho, this.height)) {
+      this.lensing.render(this.renderer, this.scene, c);
+    } else this.renderer.render(this.scene, c);
+    this.renderer.render(this.overlay, c);
     if (this.gizmoAnchor && this.gizmoAnchor.getClientRects().length > 0) {
       const cr = this.renderer.domElement.getBoundingClientRect();
       const gr = this.gizmoAnchor.getBoundingClientRect();
@@ -142,5 +204,6 @@ export class SceneManager {
       }
     }
     this.labelRenderer.render(this.scene, cam.camera);
+    this.labelRenderer.render(this.overlay, cam.camera); // axis labels
   }
 }
