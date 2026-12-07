@@ -40,6 +40,12 @@ export interface BodyDefinition {
   angularVelocity?: Vec3;
   /** Bond albedo (fraction of incident light reflected), 0–1. Omitted: the type's default. */
   albedo?: number;
+  /**
+   * Debris stream of a tidal disruption: bodies with the same stream id are parcels of one disrupted
+   * body. They are followed ballistically: they neither attract nor collide with each other (see
+   * TidalDisruption.ts), and are not disrupted again.
+   */
+  stream?: string;
 }
 
 /** Default Bond albedo by type (Earth 0.306, the Moon 0.11; stars and black holes absorb). */
@@ -116,6 +122,8 @@ export class CelestialBody {
   rotationPhase = 0;
   /** Bond albedo, 0–1. */
   albedo: number;
+  /** Tidal debris stream this body is a parcel of (see BodyDefinition.stream). */
+  stream: string | undefined;
 
   constructor(def: BodyDefinition) {
     this.id = def.id;
@@ -135,6 +143,7 @@ export class CelestialBody {
     this.initialVelocity = cloneVec(def.velocity);
     this.trailVisible = def.trailVisible ?? true;
     this.linkId = def.type === 'wormhole' ? def.linkId : undefined;
+    this.stream = def.type !== 'wormhole' && def.type !== 'blackhole' && def.stream ? def.stream : undefined;
   }
 
   get density(): number {
@@ -235,6 +244,7 @@ export class CelestialBody {
       ...(this.isBlackHole && spinOf(this.spin) > 0 ? { spin: cloneVec(this.spin) } : {}),
       ...(spinOf(this.angularVelocity) > 0 ? { angularVelocity: cloneVec(this.angularVelocity) } : {}),
       ...(this.albedo !== DEFAULT_ALBEDO[this.type] ? { albedo: this.albedo } : {}),
+      ...(this.stream ? { stream: this.stream } : {}),
     };
   }
 }

@@ -34,6 +34,7 @@ export async function openSettingsDialog(current: Settings): Promise<Settings | 
   const vforce = numberField('Fixed: force', 'm of arrow per N', current.forceScale, { positive: true });
   const low = h('input', { type: 'checkbox', checked: current.lowQuality });
   const gw = h('input', { type: 'checkbox', checked: current.gravitationalWaves, 'aria-label': 'Gravitational waves' });
+  const tides = h('input', { type: 'checkbox', checked: current.tidalDisruption, 'aria-label': 'Tidal disruption' });
   const zoomOut = h('output', { class: 'mono' }, current.zoomSensitivity.toFixed(2));
   const zoomSens = h('input', { type: 'range', min: '0.05', max: '2', step: '0.05', value: String(current.zoomSensitivity), 'aria-label': 'Zoom sensitivity', class: 'range' });
   zoomSens.addEventListener('input', () => (zoomOut.textContent = Number(zoomSens.value).toFixed(2)));
@@ -59,6 +60,7 @@ export async function openSettingsDialog(current: Settings): Promise<Settings | 
     h('p', { class: 'check' }, h('span', {}, h('strong', {}, 'Relativity: always on'), ' — general-relativity corrections (1PN, plus 1.5PN spin–orbit for spinning black holes) and proper-time clocks')),
     h('p', { class: 'hint' }, 'Every run includes the velocity-dependent 1PN term that makes orbits precess (Mercury: 43″ per century; much faster near black holes) and tracks each body’s own clock, slowed by speed and gravity. Spinning (Kerr) black holes drag orbits round their spin axis (Lense–Thirring) and their spins precess. Light passing black holes is bent along exact Schwarzschild light paths (View → Gravitational lensing). Not included in the motion: spin–spin forces, higher orders. Newtonian energy is therefore not exactly conserved.'),
     h('label', { class: 'check' }, gw, ' Gravitational waves: orbits lose energy to gravitational radiation (2.5 post-Newtonian radiation reaction)'),
+    h('label', { class: 'check', title: 'Works in every collision mode' }, tides, ' Tidal disruption: a body closer than R(2M/m)^⅓ to a heavier body, where the tidal pull across it exceeds its own gravity, is torn into a stream of debris (frozen-in approximation; the debris then moves ballistically)'),
     h('p', { class: 'hint' }, 'Close, massive pairs spiral in and merge: two 30-solar-mass black holes 2,000 km apart merge in under 5 seconds, while the Earth–Sun orbit would take ~10²³ years. Shows a wave monitor (strain at 100 Mpc) and ripples expanding at the speed of light. Relativity is always on as well: a black-hole pair merges once it passes its point of no return (the plunge radius, ~5GM/c² for a slow inspiral), which post-Newtonian equations cannot follow.'),
     h('details', { class: 'advanced' }, h('summary', {}, 'Advanced: integration and prediction'),
       h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Integrator'), integ),
@@ -99,6 +101,7 @@ export async function openSettingsDialog(current: Settings): Promise<Settings | 
           restitution: rest.value(),
           relativity: true,
           gravitationalWaves: gw.checked,
+          tidalDisruption: tides.checked,
           timeRate: rate,
           trailMaxPoints: Math.round(trail.value()),
           minBodyPixels: minPx.value(),
@@ -189,6 +192,7 @@ export function openHelpDialog(): void {
       li('View → Predicted trajectories', 'dashed future paths from a separate copy of the simulation (never changes it). In chaotic systems small changes make the real future diverge from the prediction'),
       li('View → Selected body: orbit, Pe/Ap, Lagrange points', 'the osculating conic, its plane, periapsis/apoapsis and L1–L5'),
       li('View → Gravitational potential', 'a log-scaled surface showing Φ = −Σ Gm/r (hover to read values). A visualisation of a scalar field, not a picture of curved space'),
+      li('Tidal disruption', 'a body closer than R(2M/m)^⅓ to a heavier body is torn into a debris stream that then moves ballistically (Settings → Physics; example: File → Examples → Tidal disruption event)'),
       li('View → Collision diagnostics', 'every contact with its time, relative velocity, normal and momentum/energy/angular momentum before and after'),
     ),
 

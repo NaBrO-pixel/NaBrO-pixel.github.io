@@ -87,6 +87,7 @@ function bodyDef(v: unknown, path: string): BodyDefinition {
     ...(type === 'blackhole' && o.spin !== undefined ? { spin: spinOf(o.spin, `${path}.spin`) } : {}),
     ...(type !== 'blackhole' && type !== 'wormhole' && o.angularVelocity !== undefined ? { angularVelocity: vec(o.angularVelocity, `${path}.angularVelocity`) } : {}),
     ...(o.albedo !== undefined ? { albedo: albedoOf(o.albedo, `${path}.albedo`) } : {}),
+    ...(type !== 'blackhole' && type !== 'wormhole' && o.stream !== undefined ? { stream: linkIdOf(o.stream, `${path}.stream`) } : {}),
   };
 }
 

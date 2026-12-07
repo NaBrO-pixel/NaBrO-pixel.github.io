@@ -6,6 +6,13 @@ export interface GravitatingBody {
   mass: number;
   position: Vec3;
   acceleration: Vec3;
+  /** Parcels of one tidal debris stream do not attract each other (ballistic approximation). */
+  stream?: string;
+}
+
+/** True for two parcels of the same tidal debris stream: their mutual gravity is left out. */
+export function sameStream(a: { stream?: string }, b: { stream?: string }): boolean {
+  return a.stream !== undefined && a.stream === b.stream;
 }
 
 /**
@@ -34,8 +41,10 @@ export function computeAccelerations(bodies: readonly GravitatingBody[], G: numb
     const pi = bi.position;
     const ai = bi.acceleration;
     const mi = bi.mass;
+    const st = bi.stream;
     for (let j = i + 1; j < n; j++) {
       const bj = bodies[j];
+      if (st !== undefined && st === bj.stream) continue;
       const pj = bj.position;
       const dx = pj.x - pi.x;
       const dy = pj.y - pi.y;
@@ -106,6 +115,7 @@ export function addPostNewtonianAccelerations(bodies: readonly MovingGravitating
     const bi = bodies[i];
     for (let j = i + 1; j < n; j++) {
       const bj = bodies[j];
+      if (sameStream(bi, bj)) continue;
       const M = bi.mass + bj.mass;
       if (!(M > 0)) continue;
       const rx = bi.position.x - bj.position.x;
@@ -160,8 +170,10 @@ export function computeRelativisticAccelerations(bodies: readonly MovingGravitat
     const bi = bodies[i];
     const pi = bi.position, vi = bi.velocity, ai = bi.acceleration;
     const mi = bi.mass;
+    const st = bi.stream;
     for (let j = i + 1; j < n; j++) {
       const bj = bodies[j];
+      if (st !== undefined && st === bj.stream) continue;
       const pj = bj.position, vj = bj.velocity;
       // r = r_i − r_j
       const rx = pi.x - pj.x, ry = pi.y - pj.y, rz = pi.z - pj.z;
@@ -207,7 +219,7 @@ export function potentialAt(target: GravitatingBody, bodies: readonly Gravitatin
   const eps2 = softening * softening;
   let phi = 0;
   for (const b of bodies) {
-    if (b === target) continue;
+    if (b === target || sameStream(b, target)) continue;
     const dx = b.position.x - target.position.x;
     const dy = b.position.y - target.position.y;
     const dz = b.position.z - target.position.z;
@@ -267,6 +279,7 @@ export function addRadiationReaction(
     const bi = bodies[i];
     for (let j = i + 1; j < n; j++) {
       const bj = bodies[j];
+      if (sameStream(bi, bj)) continue;
       const M = bi.mass + bj.mass;
       if (!(M > 0)) continue;
       const rx = bi.position.x - bj.position.x;

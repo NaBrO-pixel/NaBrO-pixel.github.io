@@ -4,6 +4,7 @@ import { C_LIGHT, G } from './constants';
 import { assessCollision, type CollisionAssessment, type CollisionOutcome } from './CollisionOutcomes';
 import { fragmentCollision } from './Fragmentation';
 import { clampSpinVec, plungeRadius } from './Kerr';
+import { sameStream } from './GravityEngine';
 import type { Vec3 } from './vector';
 
 export type CollisionMode = 'pass' | 'merge' | 'bounce';
@@ -72,7 +73,7 @@ export interface CollisionBudget {
 
 /** Diagnostic record of one contact (Collision diagnostics panel). */
 export interface CollisionRecord {
-  kind: 'merge' | 'capture' | 'bounce' | 'fragmentation' | 'graze';
+  kind: 'merge' | 'capture' | 'bounce' | 'fragmentation' | 'graze' | 'tidal-disruption';
   /** Predicted outcome (planetary impacts in merge mode). */
   outcome?: CollisionOutcome;
   participants: [string, string];
@@ -90,7 +91,7 @@ export interface CollisionRecord {
   after: CollisionBudget;
 }
 
-function budgetOf(items: readonly { body: CelestialBody; position: Vec3 }[]): CollisionBudget {
+export function budgetOf(items: readonly { body: CelestialBody; position: Vec3 }[]): CollisionBudget {
   const P = { x: 0, y: 0, z: 0 }, L = { x: 0, y: 0, z: 0 };
   let ke = 0;
   for (const { body: b, position: p } of items) {
@@ -456,6 +457,7 @@ export class CollisionSystem {
 
     const relevant = (a: CelestialBody, b: CelestialBody) => {
       if (a.isWormhole || b.isWormhole) return false;
+      if (sameStream(a, b)) return false; // parcels of one tidal stream pass through each other
       if (a.isBlackHole || b.isBlackHole) return true;
       return mode !== 'pass';
     };
@@ -658,7 +660,7 @@ export class CollisionSystem {
       for (let i = 0; i < live.length; i++) {
         for (let j = i + 1; j < live.length; j++) {
           const a = live[i], b = live[j];
-          if (a.isWormhole || b.isWormhole || a.isBlackHole || b.isBlackHole) continue;
+          if (a.isWormhole || b.isWormhole || a.isBlackHole || b.isBlackHole || sameStream(a, b)) continue;
           const dx = b.position.x - a.position.x, dy = b.position.y - a.position.y, dz = b.position.z - a.position.z;
           const R = a.radius + b.radius;
           if (dx * dx + dy * dy + dz * dz >= R * R) continue;

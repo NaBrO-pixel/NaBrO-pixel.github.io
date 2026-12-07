@@ -1,11 +1,13 @@
 import { CelestialBody, type BodyDefinition, type BodyType, radiusFromVolume } from '../objects/CelestialBody';
 import { cloneDefinition } from '../objects/BodyFactory';
 import { C_LIGHT, G as G_CONST } from './constants';
-import { addRadiationReaction, addSpinOrbitAccelerations, precessSpins, clockRate, computeAccelerations, computeRelativisticAccelerations, potentialAt, strainOnZAxis, type GwSource } from './GravityEngine';
+import { sameStream, addRadiationReaction, addSpinOrbitAccelerations, precessSpins, clockRate, computeAccelerations, computeRelativisticAccelerations, potentialAt, strainOnZAxis, type GwSource } from './GravityEngine';
 import { integrate, type IntegratorKind } from './Integrator';
 import { kerrRingdown, mergerRemnant } from './Kerr';
 import { CollisionSystem, DEFAULT_COLLISION_MODE, closestApproachSq, type CollisionMode, type CollisionRecord, type FragmentationEvent, type MergeEvent } from './CollisionSystem';
 import { cloneVec, isFiniteVec, type Vec3 } from './vector';
+import { disrupt, tidalEncounter, type TidalDisruptionEvent } from './TidalDisruption';
+import { createId } from '../objects/BodyFactory';
 
 export interface Ringdown {
   start: number;
@@ -48,6 +50,11 @@ export interface SimulationParams {
   substepEta: number;
   /** Upper limit on substeps per step (rounded down to a power of two), so one step can never stall the app. */
   maxSubsteps: number;
+  /**
+   * Tidal disruption (TidalDisruption.ts): a body closer than R(2M/m)^{1/3} to a heavier one is torn into a
+   * ballistic debris stream. Independent of the collision mode.
+   */
+  tidalDisruption: boolean;
 }
 
 export const DEFAULT_PARAMS: SimulationParams = {
@@ -62,6 +69,7 @@ export const DEFAULT_PARAMS: SimulationParams = {
   integrator: 'verlet',
   substepEta: 0.03,
   maxSubsteps: 256,
+  tidalDisruption: true,
 };
 
 /**
@@ -138,6 +146,7 @@ export class Simulation {
   collisionLog: CollisionRecord[] = [];
   onInstability: (() => void) | null = null;
   onTeleport: ((e: TeleportEvent) => void) | null = null;
+  onTidalDisruption: ((e: TidalDisruptionEvent) => void) | null = null;
 
   /** Gravitational waves: total power at the start of the last step (W), energy radiated since t = 0 (J), strongest pair. */
   gwPower = 0;
@@ -399,7 +408,7 @@ export class Simulation {
       if (bi.isWormhole) continue;
       for (let j = i + 1; j < n; j++) {
         const bj = b[j];
-        if (bj.isWormhole) continue;
+        if (bj.isWormhole || sameStream(bi, bj)) continue;
         const M = bi.mass + bj.mass;
         if (!(M > 0)) continue;
         const rx = bj.position.x - bi.position.x, ry = bj.position.y - bi.position.y, rz = bj.position.z - bi.position.z;
@@ -535,8 +544,9 @@ export class Simulation {
       for (const m of res.merges) this.onMerge?.(m);
       for (const f of res.fragmentations) this.onFragment?.(f);
     }
+    const disrupted = this.params.tidalDisruption && this.processTides(this.time);
     const teleported = this.processWormholes();
-    if (res.changed || teleported) {
+    if (res.changed || teleported || disrupted) {
       this.accDirty = true;
       this.ensureAccelerations();
     }
@@ -544,6 +554,40 @@ export class Simulation {
   }
 
 
+
+  /**
+   * Tidal disruption after each substep: every body inside the disruption distance of a heavier body is
+   * replaced by its debris stream (TidalDisruption.ts). Returns true if anything was disrupted.
+   */
+  private processTides(time: number): boolean {
+    let events: TidalDisruptionEvent[] | null = null;
+    for (const b of this.bodies) {
+      const enc = tidalEncounter(b, this.bodies);
+      if (!enc) continue;
+      // a perturber disrupted in this pass is still there as debris; skip bodies already handled
+      if (events?.some((e) => e.body === enc.perturber || e.body === b)) continue;
+      (events ??= []).push(disrupt(enc, this.params.G, createId, undefined, this.params.relativity ? C_LIGHT : undefined));
+    }
+    if (!events) return false;
+    const gone = new Set(events.map((e) => e.body));
+    const next: CelestialBody[] = [];
+    for (const b of this.bodies) {
+      if (!gone.has(b)) {
+        next.push(b);
+        continue;
+      }
+      next.push(...events.find((e) => e.body === b)!.parcels);
+    }
+    this.bodies = next;
+    for (const e of events) {
+      e.record.time = time;
+      this.collisionLog.push(e.record);
+      this.onCollision?.(e.record);
+      this.onTidalDisruption?.(e);
+    }
+    if (this.collisionLog.length > COLLISION_LOG_SIZE) this.collisionLog.splice(0, this.collisionLog.length - COLLISION_LOG_SIZE);
+    return true;
+  }
 
   /**
    * Wormhole transport. A body whose centre passes within a mouth's throat radius during the last

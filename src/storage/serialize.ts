@@ -30,7 +30,7 @@ export function snapshotSimulation(sim: Simulation, settings: Settings, name = '
 export function restoreSimulation(sim: Simulation, data: SaveData): void {
   sim.clear();
   const s = data.settings;
-  sim.setParams({ dt: s.timestep, softening: s.softening, collisionMode: s.collisionMode, restitution: s.restitution, relativity: s.relativity, gravitationalWaves: s.gravitationalWaves });
+  sim.setParams({ dt: s.timestep, softening: s.softening, collisionMode: s.collisionMode, restitution: s.restitution, relativity: s.relativity, gravitationalWaves: s.gravitationalWaves, tidalDisruption: s.tidalDisruption, integrator: s.integrator, substepEta: s.substepEta, maxSubsteps: s.maxSubsteps });
   sim.bodies = data.simulation.bodies.map((d) => {
     const b = new CelestialBody(d);
     b.initialPosition = cloneVec(d.initialPosition);

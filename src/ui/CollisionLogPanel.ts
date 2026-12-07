@@ -9,6 +9,7 @@ const KIND_LABELS: Record<CollisionRecord['kind'], string> = {
   bounce: 'Bounce (inelastic)',
   fragmentation: 'Fragmentation',
   graze: 'Graze',
+  'tidal-disruption': 'Tidal disruption',
 };
 
 const mag = (v: { x: number; y: number; z: number }) => Math.hypot(v.x, v.y, v.z);

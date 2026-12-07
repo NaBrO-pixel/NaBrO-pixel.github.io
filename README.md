@@ -107,10 +107,27 @@ paid services.
   Ω, ω, M) relative to any body, with Kepler, hyperbolic and Barker solvers for every conic.
 - **Lagrange points** of a body and its primary (circular restricted three-body problem: collinear points by root
   finding, L4/L5 equilateral) with their stability (Routh criterion), in the panel and as markers in the view.
+- **Tidal disruption** (simulated; Settings → Physics, on by default): a body that comes within
+  d_t = R(2M/m)^{1/3} of a heavier body — where the tidal pull across it, 2GMR/d³, exceeds its own surface gravity
+  Gm/R² (the gravity-held "rigid" Roche limit; 1.26 times the tidal radius usually quoted for stars, within the
+  0.9–1.8 range simulations give for full disruption) — is torn apart, whatever the collision mode. It is replaced
+  by a **debris stream** of 16 equal parcels, slices of the sphere along the line to the perturber, each at its
+  slice's centre of mass and moving with the body's velocity plus its rotation: the frozen-in approximation of
+  tidal disruption events (Lacy et al. 1982, Rees 1988). The spread of orbital energies, ±GMR/d², then follows
+  from the parcels' depths in the perturber's potential: at a black hole about half the debris is bound and
+  returns on long eccentric orbits, half escapes (the toast and collision diagnostics give the bound fraction,
+  using the 1PN energy with relativity). Parcels of one stream are followed ballistically — they neither
+  attract nor collide with each other, and are not disrupted again — but interact normally with everything
+  else. Mass, momentum, centre of mass and angular momentum (orbital + spin) are conserved exactly. Not
+  disrupted: black holes and wormholes; bodies under 1 km (held by material strength); a body for which d_t lies
+  inside contact (it collides first) or inside a black hole's horizon (swallowed whole, as Sun-like stars are by
+  holes above ~10⁸ M☉); and a body diving straight in that reaches the surface within its own dynamical time
+  √(R³/Gm), too soon to come apart (it hits intact). File → Examples → *Tidal disruption event* shows a Sun-like
+  star torn apart by a 10⁵ M☉ black hole.
 - **Tides (estimates)**: Roche limits (fluid 2.44 R(ρ_p/ρ_s)^{1/3}, rigid R(2ρ_p/ρ_s)^{1/3}), the tidal acceleration
   2GMR/d³ across the body, the equilibrium tidal bulge h₂(M/m)R⁴/d³ and the tidal-locking time (Gladman et al. 1996,
-  with assumed Q = 100, k₂ = 0.3). These are labelled estimates: bodies are rigid point masses for the motion, and tidal
-  forces do not act on them.
+  with assumed Q = 100, k₂ = 0.3). These are labelled estimates: apart from disruption, bodies are rigid point
+  masses for the motion (no tidal deformation, dissipation or despinning).
 - **Radiation**: a star's luminosity from the main-sequence mass–luminosity relation (L ∝ M⁴ near 1 M☉), its effective
   temperature from Stefan–Boltzmann, the starlight flux every body receives (inverse square, summed over stars) and its
   black-body equilibrium temperature from its Bond albedo (Earth: 1361 W/m², 254.6 K).
@@ -200,9 +217,9 @@ paid services.
 - Autosave to `localStorage`, with a recovery offer on the next visit. Named saves in the browser. JSON export and import
   with strict validation: imported files are only parsed as data, never executed.
 - Examples: Sun–Earth–Moon, inner solar system, binary star with planet, figure-eight three-body orbit,
-  inclined orbits, a black hole with stars (one of them is swallowed), a relativistic rosette orbit around a
-  supermassive black hole, frame dragging by a spinning black hole (χ = 0.95, with an inclined, a retrograde and an
-  equatorial star), a binary black hole merger driven by gravitational waves, a wormhole between Earth's and a Mars-like orbit, and a 100-body disc.
+  inclined orbits, a black hole with stars (one of them is swallowed), a tidal disruption event, a relativistic rosette orbit around a
+  supermassive black hole, frame dragging by a spinning black hole (χ = 0.95, with three white dwarfs — Sun-like stars would be torn apart that close — on an inclined, a retrograde and an
+  equatorial orbit), a binary black hole merger driven by gravitational waves, a wormhole between Earth's and a Mars-like orbit, and a 100-body disc.
 
 **Interface**
 - Top bar (File / View / Settings / Help), a collapsible bodies list with search, a properties panel, a statistics
@@ -263,6 +280,7 @@ npm run test       # Vitest physics/unit tests
 | `Verification.test.ts` | The ten mandatory checks: (A) a circular orbit stays circular for 10 years; (B) an ellipse reaches a(1 − e), a(1 + e) with the Kepler period; (C) three bodies attract pairwise; (D) momentum conserved through close encounters; (E) bounded energy error for Verlet, much smaller for Yoshida; (F) collisions never create energy: merge dissipates, bounce at e = 0.1 loses energy each time and resting contact gains none; (G) 3000 km/s impacts of 1 km bodies cannot tunnel; (H) merge conserves mass, momentum, volume and angular momentum into spin; (I) a binary orbits its fixed barycentre; (J) SI constants and accelerations |
 | `OrbitalMechanics.test.ts` | Elements ↔ state round trips for every conic, vis-viva, Kepler's equation, classification (circular, elliptical, parabolic, hyperbolic, captured, escape, flyby, collision course), Hill primaries, Lagrange points (Sun–Earth, Earth–Moon, force balance, Routh stability), Roche limits and tides, prediction that never changes the simulation and reproduces it exactly |
 | `AngularMomentum.test.ts` | Orbital + spin angular momentum conserved exactly through fragmentation and black-hole capture, rotation phase, Yoshida 4th-order convergence |
+| `TidalDisruption.test.ts` | Criterion = rigid Roche limit (tidal pull = surface gravity), slice centroids, who is not disrupted (distant, under 1 km, lighter perturber, inside a 10⁹ M☉ horizon, diving straight in); a Sun-like star at a 10⁶ M☉ hole: 16 equal parcels on the line to the hole, mass/momentum/angular momentum exact, energy continuous up to the tidal term, energy spread ±GMR/d², half bound; ballistic stream (no mutual gravity, collisions or re-disruption); spinning star; switch off; save/load; a Moon dipping inside the Earth's limit; the example |
 | `SaveManager.test.ts` | Save/load round trip of all properties and settings (TEST 10), localStorage slots, rejecting malformed or malicious files |
 
 Manual checks in the browser:
@@ -302,6 +320,7 @@ src/
                           detection, merge/bounce/fragmentation, diagnostics), CollisionOutcomes, Fragmentation,
                           Statistics, BodyProperties (ρ, g, v_esc, I, luminosity, temperatures),
                           OrbitalMechanics (elements, classification, primaries, Lagrange points), Tidal,
+                          TidalDisruption (criterion, frozen-in debris stream),
                           TrajectoryPredictor, Analysis (per-body summary for the UI), Relativity, Spin,
                           GravitationalWaves, LightBending, vector
   objects/                CelestialBody (data model), BodyFactory (validation, parsing, presets)
@@ -348,7 +367,7 @@ tests/                    Vitest unit tests
 - **Not implemented**: reverse simulation (a symplectic integrator can run backwards, but collisions, merges,
   fragmentation and radiation reaction are irreversible, so a reversed run would not retrace the past; trails show the
   past instead); Barnes–Hut or GPU gravity (direct summation is exact and fast enough for the ~100-body target);
-  tidal forces in the motion, tidal disruption and tidal heating (estimates only); oblateness (J₂) from rotation;
+  tidal deformation, dissipation and heating (estimates only; disruption is simulated); oblateness (J₂) from rotation;
   friction between touching bodies; atmospheric scattering beyond the limb glow; shadows on non-spherical shapes.
 - **Orbital elements** are osculating two-body elements relative to the primary: in multi-body systems they change
   with time, and the "two-body accuracy" row shows by how much. Parabolic means e within 0.001 of 1; circular means
@@ -377,8 +396,15 @@ tests/                    Vitest unit tests
 - **Wormholes** are not established physics: general relativity has wormhole solutions, but none is known to exist or
   to be traversable. The jump is a game mechanic: it conserves neither momentum nor energy, and a body's trail
   restarts at the exit.
-- **Black holes** use the same gravity as everything else (Newtonian plus 1PN, and radiation reaction when that is on):
-  no tidal disruption; a star that touches the horizon or passes the plunge radius is swallowed whole.
+- **Black holes** use the same gravity as everything else (Newtonian plus 1PN, and radiation reaction when that is on).
+  A star that reaches the horizon or passes the plunge radius before its tidal disruption distance is swallowed whole.
+- **Tidal disruption** is a single threshold, not a gradual process: inside d_t the body comes apart at once, and
+  outside it nothing happens (no partial disruption or gradual mass loss between the rigid and fluid Roche limits,
+  no Roche-lobe overflow in close binaries; a rotating body is not easier to disrupt). The debris has no
+  self-gravity, pressure or viscosity (no clumping into new bodies, no stream–stream collisions, no circularisation
+  into an accretion disc, no flare). Replacing a sphere by a line of parcels changes the potential energy by the
+  small tidal term −GM Σ m d²/r³ (≈ 10⁻⁵ of the orbital energy for a star at a black hole). Near very massive black
+  holes, where the star moves faster than ~0.1 c, the 1PN motion and the bound fraction are only approximate.
   The disc and photon ring are decoration only, and are drawn unlensed.
 - **Light bending** is a rendering effect: it bends what you see, not the motion of bodies (light has no effect on
   them). It uses the non-spinning (Schwarzschild) geometry, so a spinning hole's shadow is not flattened on one side;

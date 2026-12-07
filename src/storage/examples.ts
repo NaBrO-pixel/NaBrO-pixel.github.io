@@ -33,7 +33,7 @@ function zeroMomentum(defs: BodyDefinition[]): BodyDefinition[] {
 
 function build(name: string, defs: BodyDefinition[], settings: Partial<Settings>): SaveData {
   const s = { ...DEFAULT_SETTINGS, showTrajectories: true, ...settings, relativity: true };
-  const sim = new Simulation({ dt: s.timestep, softening: s.softening, collisionMode: s.collisionMode, restitution: s.restitution, relativity: s.relativity, gravitationalWaves: s.gravitationalWaves, integrator: s.integrator, substepEta: s.substepEta, maxSubsteps: s.maxSubsteps });
+  const sim = new Simulation({ dt: s.timestep, softening: s.softening, collisionMode: s.collisionMode, restitution: s.restitution, relativity: s.relativity, gravitationalWaves: s.gravitationalWaves, tidalDisruption: s.tidalDisruption, integrator: s.integrator, substepEta: s.substepEta, maxSubsteps: s.maxSubsteps });
   for (const d of defs) sim.addBody(d);
   return snapshotSimulation(sim, s, name);
 }
@@ -164,6 +164,24 @@ export const EXAMPLES: Example[] = [
     },
   },
   {
+    name: 'Tidal disruption event',
+    description:
+      'A Sun-like star on a parabolic orbit passes a 100 000-solar-mass black hole, inside its tidal disruption distance R(2M/m)^⅓ ≈ 0.27 AU. The black hole’s tides tear it into a stream of debris: about half is bound and swings back on long eccentric orbits, half escapes. (The star moves at about 0.1 c, where the first relativistic correction is still accurate.)',
+    build: () => {
+      const M = 1e5 * SUN.mass;
+      const R = Math.cbrt((3 * SUN.volume) / (4 * Math.PI));
+      const rt = R * Math.cbrt((2 * M) / SUN.mass);
+      // parabola with periapsis q = 0.7 r_t, starting 8 r_t out on the way in
+      const q = 0.7 * rt, r0 = 8 * rt, mu = G * (M + SUN.mass);
+      const nu = -Math.acos((2 * q) / r0 - 1), k = Math.sqrt(mu / (2 * q));
+      const defs = [
+        body('Black hole (10⁵ M☉)', 'blackhole', '#ff9a3c', M, blackHoleVolume(M), [0, 0, 0], [0, 0, 0]),
+        body('Sun-like star', 'star', '#ffd27a', SUN.mass, SUN.volume, [r0 * Math.cos(nu), r0 * Math.sin(nu), 0], [-k * Math.sin(nu), k * (1 + Math.cos(nu)), 0]),
+      ];
+      return build('Tidal disruption event', zeroMomentum(defs), { timestep: 30, timeRate: 86400 / 4, relativity: true, trailMaxPoints: 6000, collisionMode: 'merge' });
+    },
+  },
+  {
     name: 'Relativistic rosette orbit',
     description:
       'Two stars on eccentric orbits close to a 4-million-solar-mass black hole, with relativity on: each orbit turns (precesses) every lap, by about 10° and 3.5°, tracing a rosette.',
@@ -186,7 +204,7 @@ export const EXAMPLES: Example[] = [
   {
     name: 'Spinning black hole: frame dragging',
     description:
-      'Three stars on circular orbits 20–30 GM/c² from a 4-million-solar-mass black hole spinning at χ = 0.95, with relativity on. The spinning hole drags space round with it (Lense–Thirring effect): the two tilted orbits swing round the spin axis, about 8° and 4° per lap, while the orbit in the equator stays put.',
+      'Three white dwarfs on circular orbits 20–30 GM/c² from a 4-million-solar-mass black hole spinning at χ = 0.95, with relativity on. (A Sun-like star this close would be torn apart by tides: white dwarfs are compact enough to survive.) The spinning hole drags space round with it (Lense–Thirring effect): the two tilted orbits swing round the spin axis, about 8° and 4° per lap, while the orbit in the equator stays put.',
     build: () => {
       const M = 4e6 * SUN.mass;
       const GM = G * M;
@@ -200,14 +218,15 @@ export const EXAMPLES: Example[] = [
         const inc = (incDeg * Math.PI) / 180;
         const c = Math.cos(phase), sn = Math.sin(phase);
         // position in the XY plane at angle `phase`, velocity tilted about the position vector by `inc`
-        return body(name, 'star', color, SUN.mass, SUN.volume, [r * c, r * sn, 0], [-v * sn * Math.cos(inc), v * c * Math.cos(inc), v * Math.sin(inc)]);
+        // white dwarf: 0.6 M☉, radius 7000 km (inside the tidal disruption distance only within the horizon)
+        return body(name, 'custom', color, 0.6 * SUN.mass, (4 / 3) * Math.PI * 7e6 ** 3, [r * c, r * sn, 0], [-v * sn * Math.cos(inc), v * c * Math.cos(inc), v * Math.sin(inc)]);
       };
       const bh = { ...body('Kerr black hole (χ = 0.95)', 'blackhole', '#ffb35c', M, blackHoleVolume(M, chi), [0, 0, 0], [0, 0, 0]), spin: { x: 0, y: 0, z: chi } };
       const defs = [
         bh,
-        orbitAt(20, 60, 0, 'Star A (tilted 60°)', '#9cc8ff'),
-        orbitAt(30, 120, 2.1, 'Star B (tilted 120°, retrograde)', '#ff9cc8'),
-        orbitAt(25, 0, 4.2, 'Star C (in the equator)', '#ffe08a'),
+        orbitAt(20, 60, 0, 'White dwarf A (tilted 60°)', '#9cc8ff'),
+        orbitAt(30, 120, 2.1, 'White dwarf B (tilted 120°, retrograde)', '#ff9cc8'),
+        orbitAt(25, 0, 4.2, 'White dwarf C (in the equator)', '#ffe08a'),
       ];
       return build('Spinning black hole: frame dragging', zeroMomentum(defs), { timestep: 10, timeRate: 3600, relativity: true, trailMaxPoints: 20000, collisionMode: 'merge' });
     },
@@ -263,7 +282,7 @@ export const EXAMPLES: Example[] = [
       // Velocity Verlet is time-reversible: run the system backwards for 25 days (reverse all
       // velocities, step forward, reverse again) to get the starting state that arrives on target.
       const dt = 600;
-      const back = new Simulation({ dt, collisionMode: 'pass' });
+      const back = new Simulation({ dt, collisionMode: 'pass', tidalDisruption: false }); // a mechanical trick: mouths stand in as planets
       for (const d of atArrival) back.addBody({ ...d, type: d.type === 'wormhole' ? 'planet' : d.type, linkId: undefined, velocity: { x: -d.velocity.x, y: -d.velocity.y, z: -d.velocity.z } });
       for (let i = 0; i < (25 * 86400) / dt; i++) back.step();
       const start = atArrival.map((d, i) => {

@@ -132,7 +132,8 @@ describe('Collision system', () => {
   });
 
   it('TEST 13: inside the simulation, bouncing conserves momentum and keeps both bodies', () => {
-    const sim = new Simulation({ dt: 20, collisionMode: 'bounce', restitution: 1 });
+    // tides off: this test isolates the bounce (the Moon left touching the Earth would be inside its Roche limit)
+    const sim = new Simulation({ dt: 20, collisionMode: 'bounce', restitution: 1, tidalDisruption: false });
     sim.addBody(def(6e24, { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, 1.08e21));
     sim.addBody(def(7e22, { x: 3e7, y: 0, z: 0 }, { x: -800, y: 0, z: 0 }, 2.2e19));
     const s0 = computeStatistics(sim.bodies, G, 0);

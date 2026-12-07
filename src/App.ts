@@ -68,6 +68,8 @@ export class App {
   private navNext!: HTMLButtonElement;
   private navSig = '';
   private lastTeleportToast = 0;
+  /** Tidal streams whose debris impacts have already been announced. */
+  private streamToasted = new Set<string>();
   private gwPanel!: GravitationalWavePanel;
   private gwWaves!: GravitationalWaveRenderer;
   private selBar!: { root: HTMLElement; dot: HTMLElement; name: HTMLElement };
@@ -100,6 +102,17 @@ export class App {
       for (const r of e.removed) this.trails.remove(r.id);
       if (this.selectedId === a.id || this.selectedId === b.id) this.selectedId = e.created.id;
       if (this.followId === a.id || this.followId === b.id) this.followId = e.created.id;
+      if (a.stream !== undefined || b.stream !== undefined) {
+        // tidal debris falling onto a body: one toast per stream, not one per parcel
+        const key = a.stream ?? b.stream!;
+        if (!this.streamToasted.has(key)) {
+          this.streamToasted.add(key);
+          toast(`Tidal debris is falling onto ${(a.stream !== undefined ? b : a).name}.`, 'info', 3000);
+        }
+        this.stats.resetReference();
+        this.changed = true;
+        return;
+      }
       const chi = e.created.spinMagnitude;
       const lost = e.radiatedMass
         ? `; ${formatNumber(e.radiatedMass / SUN_MASS, 3)} M☉ radiated as gravitational waves, remnant spin χ = ${formatNumber(chi, 3)}`
@@ -131,6 +144,16 @@ export class App {
         : `${e.target.name} and ${e.projectile.name}: ${COLLISION_OUTCOME_LABELS[as.outcome]} at ${speed}; the remnant of ${e.target.name} keeps ${pct(e.target.mass)} % of the mass`;
       toast(`${what}${debris}.`, 'info', e.graze ? 4000 : 7000);
       this.stats.resetReference();
+      this.changed = true;
+    };
+    this.sim.onTidalDisruption = (e) => {
+      this.trails.remove(e.body.id);
+      const first = e.parcels[Math.floor(e.parcels.length / 2)];
+      if (this.selectedId === e.body.id) this.selectedId = first.id;
+      if (this.followId === e.body.id) this.followId = first.id;
+      const bound = e.boundFraction;
+      const fate = bound > 0.99 ? `all of it stays bound to ${e.perturber.name}` : bound < 0.01 ? `none of it is bound to ${e.perturber.name}` : `${formatNumber(100 * bound, 3)} % of the debris is bound to ${e.perturber.name} and will fall back, the rest escapes`;
+      toast(`${e.body.name} was torn apart by the tides of ${e.perturber.name} at ${formatNumber(e.distance, 3)} m (disruption distance ${formatNumber(e.limit, 3)} m): ${fate}.`, 'info', 8000);
       this.changed = true;
     };
     this.sim.onTeleport = (e) => {
@@ -740,7 +763,7 @@ export class App {
     this.settings = s;
     this.sim.setParams({
       dt: s.timestep, softening: s.softening, collisionMode: s.collisionMode, restitution: s.restitution,
-      relativity: s.relativity, gravitationalWaves: s.gravitationalWaves,
+      relativity: s.relativity, gravitationalWaves: s.gravitationalWaves, tidalDisruption: s.tidalDisruption,
       integrator: s.integrator, substepEta: s.substepEta, maxSubsteps: s.maxSubsteps,
     });
     this.bodyRenderer.setRealisticLighting(s.realisticLighting);
@@ -963,6 +986,7 @@ export class App {
     this.analysis = sel && !sel.isWormhole ? analyseBody(sel, this.sim.bodies, this.sim.params.G, this.sim.params.softening) : null;
     this.props.show(sel, {
       analysis: this.analysis,
+      tidalDisruption: this.settings.tidalDisruption,
       following: this.followId !== null && this.followId === this.selectedId,
       isInitial: sel ? this.sim.isInitialBody(sel.id) : true,
       time: this.sim.time,

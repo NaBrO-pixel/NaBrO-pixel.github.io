@@ -1,3 +1,4 @@
+import { canBeDisrupted, tidalDisruptionDistance } from '../physics/TidalDisruption';
 import { PHOTON_SPHERE, shadowRadius } from '../physics/LightBending';
 import { BODY_TYPES, BODY_TYPE_LABELS, densityOf, radiusFromVolume, type BodyType, type CelestialBody } from '../objects/CelestialBody';
 import type { BodyPatch } from '../physics/Simulation';
@@ -37,6 +38,8 @@ export interface PropertiesContext {
   clockRate: number;
   /** Wormholes: the linked mouth, if it exists. */
   partner: { id: string; name: string } | null;
+  /** Tidal disruption setting. */
+  tidalDisruption?: boolean;
   /** Orbit, environment and potential of the body (computed by the app from the current state). */
   analysis?: BodyAnalysis | null;
 }
@@ -69,6 +72,8 @@ const TOOLTIPS: Record<string, string> = {
   peri: 'Closest and farthest distances from the primary’s centre',
   energy: 'Kinetic plus potential energy per kilogram of the relative orbit: negative means bound',
   roche: 'Distance inside which the primary’s tides would pull the body apart (fluid and rigid estimates)',
+  disrupt: 'Simulated: inside R(2M/m)^⅓ the tidal pull across the body exceeds its surface gravity and it is torn into a debris stream',
+  stream: 'Parcels of a disrupted body move ballistically: they neither attract nor collide with each other',
   tidalAcc: 'Difference in the primary’s pull across the body’s radius',
   bulge: 'Height of the equilibrium tide raised by the primary, for a fluid body (estimate)',
   lock: 'Time for tides to slow the rotation to synchronous (Gladman et al. 1996; assumed Q = 100, k₂ = 0.3). An order-of-magnitude estimate',
@@ -250,9 +255,11 @@ export class PropertiesPanel {
       ...(b.isBlackHole || b.isWormhole
         ? []
         : [
-            section('Tides (estimates)', [
+            section('Tides', [
               ['roche', 'Roche limit fluid / rigid'],
               ['rocheRatio', 'Distance / fluid Roche limit'],
+              ['disrupt', 'Tidal disruption distance'],
+              ['stream', 'Tidal debris'],
               ['tidalAcc', 'Tidal acceleration 2GMR/d³'],
               ['bulge', 'Tidal bulge (fluid, h₂ = 5/2)'],
               ['lock', 'Tidal locking time'],
@@ -309,7 +316,7 @@ export class PropertiesPanel {
         ['rate', 'Clock rate dτ/dt'],
         ['tau', 'Proper time τ'],
       ]),
-      h('p', { class: 'hint' }, 'Orbit: osculating two-body elements relative to the primary (the innermost body whose Hill sphere contains this one), with μ = G(M + m), angles from the XY plane and +X. With other bodies around they are approximate: “two-body accuracy” is the other bodies’ tidal pull relative to the primary’s. Tides are analytic estimates (rigid spheres are not deformed in the simulation); the locking time assumes Q = ' + LOCKING_Q + ', k₂ = ' + LOCKING_K2 + '. Lagrange points: circular restricted three-body approximation at the current separation.'),
+      h('p', { class: 'hint' }, 'Orbit: osculating two-body elements relative to the primary (the innermost body whose Hill sphere contains this one), with μ = G(M + m), angles from the XY plane and +X. With other bodies around they are approximate: “two-body accuracy” is the other bodies’ tidal pull relative to the primary’s. Tides are analytic estimates except tidal disruption, which is simulated (bodies are otherwise rigid spheres, not deformed); the locking time assumes Q = ' + LOCKING_Q + ', k₂ = ' + LOCKING_K2 + '. Lagrange points: circular restricted three-body approximation at the current separation.'),
       section('Initial conditions', [
         ['ip', 'Position'],
         ['iv', 'Velocity'],
@@ -324,6 +331,7 @@ export class PropertiesPanel {
     if (!b || this.editing) return;
     const r = this.rows;
     const t = (k: string, s: string) => r[k] && setText(r[k].value, s);
+    t('stream', b.stream ? 'a parcel of a tidally disrupted body (ballistic)' : 'no');
     t('mass', `${formatNumber(b.mass, 5)} kg`);
     t('volume', `${formatNumber(b.volume, 5)} m³`);
     t('density', `${formatNumber(b.density, 5)} kg/m³`);
@@ -365,7 +373,9 @@ export class PropertiesPanel {
       const P = an.primary;
       const roche = rocheLimit(P.radius, P.density, b.density);
       t('roche', `${formatNumber(roche.fluid, 4)} / ${formatNumber(roche.rigid, 4)} m`);
-      t('rocheRatio', `${formatNumber(o.r / roche.fluid, 4)}${o.r < roche.fluid ? ' ⚠ inside: a fluid body would be torn apart (not simulated)' : ''}`);
+      t('rocheRatio', `${formatNumber(o.r / roche.fluid, 4)}${o.r < roche.fluid ? ' ⚠ inside: a fluid body would slowly lose mass here' : ''}`);
+      const dd = tidalDisruptionDistance(b.radius, b.mass, P.mass);
+      t('disrupt', !canBeDisrupted(b) ? (b.stream ? '— (already debris)' : '— (held together by material strength)') : dd <= b.radius + P.radius ? '— (it would hit the primary first)' : `${formatNumber(dd, 4)} m (now ${formatNumber(o.r / dd, 3)} ×)${ctx.tidalDisruption ? '' : ' — off in Settings'}`);
       t('tidalAcc', `${formatNumber(tidalAcceleration(P.mass, b.radius, o.r), 4)} m/s²`);
       t('bulge', `${formatNumber(tidalBulgeHeight(P.mass, b.mass, b.radius, o.r), 4)} m`);
       const lockT = Number.isFinite(o.a) && o.a > 0 ? tidalLockingTime(w, o.a, b.mass, b.radius, P.mass) : Infinity;
@@ -377,7 +387,7 @@ export class PropertiesPanel {
       t('L45', `60° ahead / behind, ${L.trojanStable ? 'stable' : 'unstable (m₂/m₁ too large)'}`);
     } else {
       t('primary', 'nothing: the dominant body here');
-      for (const k of ['class', 'approx', 'a', 'e', 'i', 'raan', 'argp', 'M', 'peri', 'period', 'energy', 'roche', 'rocheRatio', 'tidalAcc', 'bulge', 'lock', 'L1', 'L3', 'L45']) t(k, '—');
+      for (const k of ['class', 'approx', 'a', 'e', 'i', 'raan', 'argp', 'M', 'peri', 'period', 'energy', 'roche', 'rocheRatio', 'disrupt', 'tidalAcc', 'bulge', 'lock', 'L1', 'L3', 'L45']) t(k, '—');
     }
     if (b.isBlackHole) {
       const chi = b.spinMagnitude;

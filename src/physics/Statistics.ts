@@ -1,3 +1,4 @@
+import { sameStream } from './GravityEngine';
 import type { Vec3 } from './vector';
 
 export interface StatBody {
@@ -7,6 +8,8 @@ export interface StatBody {
   acceleration?: Vec3;
   /** Spin angular momentum (kg m²/s), included in the total angular momentum. */
   spinAngularMomentum?: Vec3;
+  /** Tidal debris stream: parcels of one stream have no mutual potential energy (they do not attract). */
+  stream?: string;
 }
 
 export interface SystemStatistics {
@@ -85,6 +88,7 @@ export function computeStatistics(bodies: readonly StatBody[], G: number, soften
     const a = bodies[i];
     for (let j = i + 1; j < bodies.length; j++) {
       const b = bodies[j];
+      if (sameStream(a, b)) continue; // parcels of one tidal stream do not attract each other
       const dx = b.position.x - a.position.x;
       const dy = b.position.y - a.position.y;
       const dz = b.position.z - a.position.z;

@@ -17,6 +17,8 @@ export interface Settings {
   relativity: boolean;
   /** Gravitational radiation reaction: binaries lose energy to gravitational waves. */
   gravitationalWaves: boolean;
+  /** Bodies passing within R(2M/m)^{1/3} of a heavier body are torn into a debris stream. */
+  tidalDisruption: boolean;
   /** Integration scheme. */
   integrator: IntegratorKind;
   /** Adaptive substepping accuracy η (substep ≤ η × free-fall time of the closest pair). */
@@ -85,6 +87,7 @@ export const DEFAULT_SETTINGS: Settings = {
   restitution: 0.1,
   relativity: true,
   gravitationalWaves: false,
+  tidalDisruption: true,
   integrator: 'verlet',
   substepEta: 0.03,
   maxSubsteps: 256,
