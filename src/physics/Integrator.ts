@@ -91,6 +91,8 @@ export const INTEGRATOR_LABELS: Record<IntegratorKind, string> = {
   yoshida4: 'Yoshida (4th order, symplectic)',
 };
 
+export const INTEGRATOR_SHORT_LABELS: Record<IntegratorKind, string> = { verlet: 'Verlet (2nd order)', yoshida4: 'Yoshida (4th order)' };
+
 /**
  * Yoshida (1990) fourth-order composition: three Velocity Verlet stages of lengths w₁h, w₀h, w₁h with
  * w₁ = 1/(2 − 2^{1/3}), w₀ = −2^{1/3}/(2 − 2^{1/3}) (w₀ < 0: the middle stage runs backwards). A

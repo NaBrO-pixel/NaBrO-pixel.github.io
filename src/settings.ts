@@ -1,4 +1,5 @@
 import { DEFAULT_COLLISION_MODE, type CollisionMode } from './physics/CollisionSystem';
+import type { IntegratorKind } from './physics/Integrator';
 import { DAY, YEAR } from './physics/constants';
 
 export type VectorScaleMode = 'auto' | 'fixed';
@@ -16,6 +17,12 @@ export interface Settings {
   relativity: boolean;
   /** Gravitational radiation reaction: binaries lose energy to gravitational waves. */
   gravitationalWaves: boolean;
+  /** Integration scheme. */
+  integrator: IntegratorKind;
+  /** Adaptive substepping accuracy η (substep ≤ η × free-fall time of the closest pair). */
+  substepEta: number;
+  /** Largest number of substeps per step. */
+  maxSubsteps: number;
   // time
   /** Simulated seconds per real second at 1x speed. */
   timeRate: number;
@@ -50,6 +57,22 @@ export interface Settings {
   showLightRays: boolean;
   /** Multiplier for mouse-wheel and pinch zoom speed (lower = gentler). */
   zoomSensitivity: number;
+  /** Predicted future paths (a separate copy of the simulation run ahead). */
+  showPredictions: boolean;
+  /** How far ahead to predict (s). */
+  predictionDuration: number;
+  /** Points per predicted path. */
+  predictionSamples: number;
+  /** Osculating orbit, periapsis/apoapsis markers and orbital plane of the selected body. */
+  showOrbit: boolean;
+  /** Lagrange points of the selected body and its primary. */
+  showLagrange: boolean;
+  /** Gravitational potential surface (a visualisation, not a deformation of space). */
+  showPotential: boolean;
+  /** Collision diagnostics panel. */
+  showCollisionLog: boolean;
+  /** Draw stars' light with the inverse-square law and eclipses (shadows of bodies). */
+  realisticLighting: boolean;
 }
 
 /** Touch screens get gentler zoom by default. */
@@ -59,9 +82,12 @@ export const DEFAULT_SETTINGS: Settings = {
   timestep: 600,
   softening: 0,
   collisionMode: DEFAULT_COLLISION_MODE, // saves without a collision mode also get this
-  restitution: 0.8,
+  restitution: 0.1,
   relativity: true,
   gravitationalWaves: false,
+  integrator: 'verlet',
+  substepEta: 0.03,
+  maxSubsteps: 256,
   timeRate: DAY,
   speedMultiplier: 1,
   showGrid: true,
@@ -85,6 +111,14 @@ export const DEFAULT_SETTINGS: Settings = {
   showStars: true,
   showLightRays: false,
   zoomSensitivity: COARSE_POINTER ? 0.45 : 0.8,
+  showPredictions: false,
+  predictionDuration: YEAR,
+  predictionSamples: 600,
+  showOrbit: true,
+  showLagrange: false,
+  showPotential: false,
+  showCollisionLog: false,
+  realisticLighting: true,
 };
 
 export const SPEED_PRESETS = [0.1, 0.5, 1, 2, 5, 10];

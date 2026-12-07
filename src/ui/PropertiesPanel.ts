@@ -2,7 +2,12 @@ import { PHOTON_SPHERE, shadowRadius } from '../physics/LightBending';
 import { BODY_TYPES, BODY_TYPE_LABELS, densityOf, radiusFromVolume, type BodyType, type CelestialBody } from '../objects/CelestialBody';
 import type { BodyPatch } from '../physics/Simulation';
 import { clear, h, icon, setText } from './dom';
-import { bindBlackHoleVolume, numberField, readRow, speedControl, vecField } from './fields';
+import { bindBlackHoleVolume, numberField, readRow, rotationField, speedControl, vecField } from './fields';
+import type { BodyAnalysis } from '../physics/Analysis';
+import { axialTilt, breakupAngularVelocity } from '../physics/BodyProperties';
+import { CONIC_LABELS, STATUS_LABELS } from '../physics/OrbitalMechanics';
+import { isSynchronous, LOCKING_K2, LOCKING_Q, rocheLimit, tidalAcceleration, tidalBulgeHeight, tidalLockingTime } from '../physics/Tidal';
+import { SUN_LUMINOSITY } from '../physics/constants';
 import { formatNumber } from './format';
 import { C_LIGHT, G } from '../physics/constants';
 import { ergosphereRadius, hawkingTemperature, horizonAngularVelocity, irreducibleMass, iscoEnergy, iscoRadiusRg, kerrRingdown } from '../physics/Kerr';
@@ -32,9 +37,46 @@ export interface PropertiesContext {
   clockRate: number;
   /** Wormholes: the linked mouth, if it exists. */
   partner: { id: string; name: string } | null;
+  /** Orbit, environment and potential of the body (computed by the app from the current state). */
+  analysis?: BodyAnalysis | null;
 }
 
 type Rows = Record<string, { el: HTMLElement; value: HTMLElement }>;
+
+/** Tooltips explaining the scientific quantities (shown on hover / long press). */
+const TOOLTIPS: Record<string, string> = {
+  density: 'Mass divided by volume',
+  g: 'Gravitational acceleration at the surface of a non-rotating sphere',
+  vesc: 'Speed needed at the surface to escape to infinity (ignoring other bodies)',
+  lum: 'Power radiated, from the main-sequence mass–luminosity relation (an estimate: real stars depend on age and composition)',
+  teff: 'Temperature of a black body of the star’s size radiating its luminosity (Stefan–Boltzmann)',
+  albedo: 'Fraction of the incident starlight reflected (Bond albedo); the rest is absorbed',
+  flux: 'Starlight power per square metre arriving from all stars (inverse-square law)',
+  teq: 'Temperature of a fast-rotating black body absorbing (1 − albedo) of the flux; no greenhouse effect',
+  phi: 'Gravitational potential energy per kilogram at the body’s centre due to all other bodies',
+  rot: 'Sidereal rotation period 2π/|ω|. An axial tilt above 90° means retrograde rotation',
+  tilt: 'Angle between the spin axis and the normal of the orbit about the primary (obliquity)',
+  breakup: 'ω divided by the rate at which the equator would fly off, √(GM/R³). Above 1 a real body would shed mass',
+  primary: 'The body this one orbits: the most massive body whose Hill sphere contains it',
+  class: 'Conic of the two-body orbit about the primary, and whether it is bound, escaping or on a collision course',
+  approx: 'Perturbation by other bodies relative to the primary’s pull. The elements are exact only for an isolated pair',
+  a: 'Half the long axis of the orbit (negative for hyperbolas); sets the energy −μ/2a',
+  e: '0 circle, < 1 ellipse, 1 parabola, > 1 hyperbola',
+  i: 'Tilt of the orbital plane to the XY reference plane; above 90° the orbit is retrograde',
+  raan: 'Longitude of the ascending node: where the orbit crosses the XY plane going up, measured from +X',
+  argp: 'Angle from the ascending node to the periapsis, in the orbital plane',
+  M: 'Mean anomaly (grows uniformly with time) and true anomaly ν (actual angle from periapsis)',
+  peri: 'Closest and farthest distances from the primary’s centre',
+  energy: 'Kinetic plus potential energy per kilogram of the relative orbit: negative means bound',
+  roche: 'Distance inside which the primary’s tides would pull the body apart (fluid and rigid estimates)',
+  tidalAcc: 'Difference in the primary’s pull across the body’s radius',
+  bulge: 'Height of the equilibrium tide raised by the primary, for a fluid body (estimate)',
+  lock: 'Time for tides to slow the rotation to synchronous (Gladman et al. 1996; assumed Q = 100, k₂ = 0.3). An order-of-magnitude estimate',
+  L1: 'Lagrange points: where a small body could stay at rest relative to the pair (circular restricted three-body problem)',
+  L45: 'L4 and L5 are stable only if the primary is more than 24.96 times heavier (Routh criterion)',
+  rate: 'How fast this body’s clock runs compared with a distant observer’s (gravitational and velocity time dilation)',
+  beta: 'Speed as a fraction of the speed of light',
+};
 
 /** Right sidebar: live properties of the selected body and the editing form. */
 export class PropertiesPanel {
@@ -142,6 +184,7 @@ export class PropertiesPanel {
       const s = h('section', { class: 'props-section' }, h('h4', {}, title));
       for (const [key, label] of keys) {
         const r = readRow(label);
+        if (TOOLTIPS[key]) r.el.title = TOOLTIPS[key];
         this.rows[key] = r;
         s.append(r.el);
       }
@@ -160,6 +203,65 @@ export class PropertiesPanel {
         ['volume', 'Volume'],
         ['density', 'Density'],
         ['radius', b.type === 'blackhole' ? 'Event horizon r₊' : b.type === 'wormhole' ? 'Throat radius' : 'Radius'],
+        ...(b.isBlackHole || b.isWormhole
+          ? []
+          : ([
+              ['g', 'Surface gravity GM/r²'],
+              ['vesc', 'Escape velocity √(2GM/r)'],
+            ] as [string, string][])),
+        ...(b.type === 'star'
+          ? ([
+              ['lum', 'Luminosity (main sequence)'],
+              ['teff', 'Effective temperature'],
+            ] as [string, string][])
+          : b.isBlackHole || b.isWormhole
+            ? []
+            : ([
+                ['albedo', 'Bond albedo'],
+                ['flux', 'Starlight received'],
+                ['teq', 'Equilibrium temperature'],
+              ] as [string, string][])),
+        ['phi', 'Gravitational potential Φ'],
+      ]),
+      ...(b.isBlackHole || b.isWormhole
+        ? []
+        : [
+            section('Rotation', [
+              ['rot', 'Rotation period'],
+              ['omega', 'Angular velocity |ω|'],
+              ['tilt', 'Axial tilt (to orbit normal)'],
+              ['breakup', 'Spin / break-up rate'],
+            ]),
+          ]),
+      section('Orbit', [
+        ['primary', 'Orbits'],
+        ['class', 'Trajectory'],
+        ['approx', 'Two-body accuracy'],
+        ['a', 'Semi-major axis a'],
+        ['e', 'Eccentricity e'],
+        ['i', 'Inclination i'],
+        ['raan', 'Ascending node Ω'],
+        ['argp', 'Arg. of periapsis ω'],
+        ['M', 'Mean anomaly M (ν)'],
+        ['peri', 'Periapsis / apoapsis'],
+        ['period', 'Orbital period'],
+        ['energy', 'Specific orbital energy'],
+      ]),
+      ...(b.isBlackHole || b.isWormhole
+        ? []
+        : [
+            section('Tides (estimates)', [
+              ['roche', 'Roche limit fluid / rigid'],
+              ['rocheRatio', 'Distance / fluid Roche limit'],
+              ['tidalAcc', 'Tidal acceleration 2GMR/d³'],
+              ['bulge', 'Tidal bulge (fluid, h₂ = 5/2)'],
+              ['lock', 'Tidal locking time'],
+            ]),
+          ]),
+      section('Lagrange points (with primary)', [
+        ['L1', 'L1 / L2 from this body'],
+        ['L3', 'L3 from primary'],
+        ['L45', 'L4 / L5 (Trojan points)'],
       ]),
       ...(b.isBlackHole
         ? [
@@ -207,6 +309,7 @@ export class PropertiesPanel {
         ['rate', 'Clock rate dτ/dt'],
         ['tau', 'Proper time τ'],
       ]),
+      h('p', { class: 'hint' }, 'Orbit: osculating two-body elements relative to the primary (the innermost body whose Hill sphere contains this one), with μ = G(M + m), angles from the XY plane and +X. With other bodies around they are approximate: “two-body accuracy” is the other bodies’ tidal pull relative to the primary’s. Tides are analytic estimates (rigid spheres are not deformed in the simulation); the locking time assumes Q = ' + LOCKING_Q + ', k₂ = ' + LOCKING_K2 + '. Lagrange points: circular restricted three-body approximation at the current separation.'),
       section('Initial conditions', [
         ['ip', 'Position'],
         ['iv', 'Velocity'],
@@ -225,6 +328,57 @@ export class PropertiesPanel {
     t('volume', `${formatNumber(b.volume, 5)} m³`);
     t('density', `${formatNumber(b.density, 5)} kg/m³`);
     t('radius', `${formatNumber(b.radius, 5)} m`);
+    t('g', `${formatNumber(b.surfaceGravity, 5)} m/s²`);
+    t('vesc', `${formatNumber(b.escapeVelocity, 5)} m/s`);
+    t('lum', `${formatNumber(b.luminosity, 4)} W (${formatNumber(b.luminosity / SUN_LUMINOSITY, 4)} L☉)`);
+    t('teff', `${formatNumber(b.effectiveTemperature, 4)} K`);
+    t('albedo', formatNumber(b.albedo, 3));
+    const an = ctx.analysis ?? null;
+    t('flux', an && an.incidentFlux > 0 ? `${formatNumber(an.incidentFlux, 4)} W/m²` : 'no stars');
+    t('teq', an && an.equilibriumTemperature > 0 ? `${formatNumber(an.equilibriumTemperature, 4)} K (${formatNumber(an.equilibriumTemperature - 273.15, 3)} °C)` : '—');
+    t('phi', an ? `${formatNumber(an.potential, 5)} J/kg` : '—');
+    const w = Math.hypot(b.angularVelocity.x, b.angularVelocity.y, b.angularVelocity.z);
+    t('rot', w > 0 ? `${formatNumber(b.rotationPeriod / 3600, 5)} h` : 'not rotating');
+    t('omega', `${formatNumber(w, 4)} rad/s`);
+    const orb = an?.orbit ?? null;
+    const normal = orb ? orb.orbit.h : { x: 0, y: 0, z: 1 };
+    t('tilt', w > 0 ? `${formatNumber((axialTilt(b.angularVelocity, normal) * 180) / Math.PI, 4)}°${orb ? '' : ' (to +Z)'}` : '—');
+    if (!b.isBlackHole && !b.isWormhole) {
+      const wb = breakupAngularVelocity(b.mass, b.radius);
+      t('breakup', `${formatNumber(w / wb, 3)}${w > wb ? ' ⚠ faster than break-up: a real body would shed mass' : ''}`);
+    }
+    const deg = (x: number) => `${formatNumber((x * 180) / Math.PI, 5)}°`;
+    if (an?.primary && orb) {
+      const o = orb.orbit;
+      t('primary', an.primary.name);
+      t('class', `${CONIC_LABELS[orb.conic]} · ${STATUS_LABELS[orb.status]}`);
+      t('approx', orb.perturbation < 1e-3 ? `good (perturbation ${formatNumber(orb.perturbation * 100, 2)} %)` : orb.perturbation < 0.1 ? `approximate (perturbation ${formatNumber(orb.perturbation * 100, 3)} %)` : `poor: strongly perturbed (${formatNumber(orb.perturbation * 100, 3)} %)`);
+      t('a', Number.isFinite(o.a) ? `${formatNumber(o.a, 6)} m` : '∞ (parabolic)');
+      t('e', formatNumber(o.e, 6));
+      t('i', `${deg(o.i)}${o.i > Math.PI / 2 ? ' (retrograde)' : ''}`);
+      t('raan', deg(o.raan));
+      t('argp', deg(o.argp));
+      t('M', `${o.e < 1 ? deg(o.meanAnomaly) : formatNumber(o.meanAnomaly, 4)} (${deg(o.trueAnomaly)})`);
+      t('peri', `${formatNumber(o.q, 5)} m / ${Number.isFinite(o.Q) ? `${formatNumber(o.Q, 5)} m` : '∞'}`);
+      t('period', Number.isFinite(o.period) ? `${formatNumber(o.period, 5)} s (${formatNumber(o.period / 86400, 4)} d)` : '— (unbound)');
+      t('energy', `${formatNumber(o.energy, 5)} J/kg`);
+      const P = an.primary;
+      const roche = rocheLimit(P.radius, P.density, b.density);
+      t('roche', `${formatNumber(roche.fluid, 4)} / ${formatNumber(roche.rigid, 4)} m`);
+      t('rocheRatio', `${formatNumber(o.r / roche.fluid, 4)}${o.r < roche.fluid ? ' ⚠ inside: a fluid body would be torn apart (not simulated)' : ''}`);
+      t('tidalAcc', `${formatNumber(tidalAcceleration(P.mass, b.radius, o.r), 4)} m/s²`);
+      t('bulge', `${formatNumber(tidalBulgeHeight(P.mass, b.mass, b.radius, o.r), 4)} m`);
+      const lockT = Number.isFinite(o.a) && o.a > 0 ? tidalLockingTime(w, o.a, b.mass, b.radius, P.mass) : Infinity;
+      t('lock', isSynchronous(b.rotationPeriod, o.period) ? 'synchronous (tidally locked)' : w === 0 ? '— (not rotating)' : Number.isFinite(lockT) ? `~${formatNumber(lockT / 3.15576e7, 2)} yr` : '— (unbound)');
+      const L = an.lagrange!;
+      const dist = (p: { x: number; y: number; z: number }, q: { x: number; y: number; z: number }) => Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
+      t('L1', `${formatNumber(dist(L.points[0], b.position), 4)} / ${formatNumber(dist(L.points[1], b.position), 4)} m`);
+      t('L3', `${formatNumber(dist(L.points[2], P.position), 4)} m`);
+      t('L45', `60° ahead / behind, ${L.trojanStable ? 'stable' : 'unstable (m₂/m₁ too large)'}`);
+    } else {
+      t('primary', 'nothing: the dominant body here');
+      for (const k of ['class', 'approx', 'a', 'e', 'i', 'raan', 'argp', 'M', 'peri', 'period', 'energy', 'roche', 'rocheRatio', 'tidalAcc', 'bulge', 'lock', 'L1', 'L3', 'L45']) t(k, '—');
+    }
     if (b.isBlackHole) {
       const chi = b.spinMagnitude;
       const rg = (G * b.mass) / (C_LIGHT * C_LIGHT);
@@ -310,6 +464,12 @@ export class PropertiesPanel {
     volume.input.addEventListener('input', updDerived);
     const bh = bindBlackHoleVolume(type, mass, volume, updDerived, b.spin);
     bh.refresh();
+    const rot = rotationField(b.angularVelocity);
+    const albedo = numberField('Bond albedo', '0–1', b.albedo);
+    const surface = h('div', {}, rot.el, albedo.el);
+    const syncSurface = () => (surface.hidden = type.value === 'blackhole' || type.value === 'wormhole');
+    type.addEventListener('change', syncSurface);
+    syncSurface();
     const pos = vecField('Position', 'm', b.position);
     const vel = vecField('Velocity', 'm/s', b.velocity);
     const speedCtl = speedControl(vel);
@@ -326,6 +486,14 @@ export class PropertiesPanel {
       const spin = bh.spin();
       if (!spin) return (error.textContent = 'Spin χ must be between 0 and 0.998, and the axis angles numbers.');
       if (type.value === 'blackhole') patch.spin = spin;
+      else {
+        const w = rot.value();
+        if (!w) return (error.textContent = 'Rotation period and axis angles must be numbers.');
+        const al = albedo.value();
+        if (!(al >= 0 && al <= 1)) return (error.textContent = 'Albedo must be between 0 and 1.');
+        patch.angularVelocity = w;
+        patch.albedo = al;
+      }
       patch.name = nm;
       patch.type = type.value as BodyType;
       patch.color = color.value;
@@ -362,6 +530,7 @@ export class PropertiesPanel {
       h('div', { class: 'row-2' }, mass.el, volume.el),
       derived,
       bh.note,
+      surface,
       pos.el,
       vel.el,
       speedCtl.el,

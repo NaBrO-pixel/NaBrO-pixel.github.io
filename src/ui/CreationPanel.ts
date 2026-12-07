@@ -1,10 +1,11 @@
 import { BODY_PRESETS, DEFAULT_COLORS, createId, validateDefinition } from '../objects/BodyFactory';
-import { BODY_TYPES, BODY_TYPE_LABELS, densityOf, radiusFromVolume, type BodyDefinition, type BodyType, type CelestialBody } from '../objects/CelestialBody';
+import { BODY_TYPES, BODY_TYPE_LABELS, DEFAULT_ALBEDO, densityOf, radiusFromVolume, type BodyDefinition, type BodyType, type CelestialBody } from '../objects/CelestialBody';
+import { CONIC_LABELS, conicOf, elementsToState, periapsisFromA, stateToElements } from '../physics/OrbitalMechanics';
 import type { PlacementPlane } from '../rendering/PlacementController';
 import { G } from '../physics/constants';
 import type { Vec3 } from '../physics/vector';
 import { h, icon } from './dom';
-import { bindBlackHoleVolume, numberField, speedControl, vecField } from './fields';
+import { bindBlackHoleVolume, numberField, rotationField, speedControl, vecField } from './fields';
 import { formatNumber } from './format';
 
 export interface CreationCallbacks {
@@ -45,6 +46,16 @@ export class CreationPanel {
   private orbitDir: HTMLSelectElement;
   private orbitMsg: HTMLElement;
   private error: HTMLElement;
+  private rotation = rotationField({ x: 0, y: 0, z: 0 });
+  private albedo = numberField('Bond albedo', '0–1', DEFAULT_ALBEDO.planet);
+  private surfaceBox!: HTMLElement;
+  // orbital elements (relative to the chosen central body)
+  private elA = numberField('Semi-major axis a', 'm (e ≥ 1: periapsis q)', 1.495978707e11, { positive: true });
+  private elE = numberField('Eccentricity e', '≥ 0', 0);
+  private elI = numberField('Inclination i', '°', 0);
+  private elRaan = numberField('Ascending node Ω', '°', 0);
+  private elArgp = numberField('Arg. of periapsis ω', '°', 0);
+  private elM = numberField('Mean anomaly M', '°', 0);
   private counter = 1;
   private syncWormhole: () => void = () => undefined;
   private bh!: { note: HTMLElement; refresh(): void; spin(): Vec3 | null };
@@ -115,6 +126,17 @@ export class CreationPanel {
     );
     this.orbitMsg = h('div', { class: 'hint' });
     const orbitBtn = h('button', { class: 'btn btn-small', type: 'button', onclick: () => this.applyCircularOrbit() }, 'Set circular-orbit velocity');
+    const elementsBtn = h('button', { class: 'btn btn-small', type: 'button', onclick: () => this.applyElements() }, 'Set position and velocity from elements');
+    this.surfaceBox = h('section', { class: 'form-section' }, h('h4', {}, 'Rotation and surface'),
+      this.rotation.el,
+      this.albedo.el,
+      h('p', { class: 'hint' }, 'Bond albedo: the fraction of starlight reflected (Earth 0.306, Moon 0.11). It sets the planet’s equilibrium temperature, shown in its properties.'));
+    const syncSurface = () => (this.surfaceBox.hidden = this.typeSelect.value === 'blackhole' || this.typeSelect.value === 'wormhole');
+    this.typeSelect.addEventListener('change', () => {
+      this.albedo.set(DEFAULT_ALBEDO[this.typeSelect.value as BodyType]);
+      syncSurface();
+    });
+    this.presetSelect.addEventListener('change', syncSurface);
 
     this.error = h('div', { class: 'form-error', role: 'alert' });
 
@@ -147,8 +169,15 @@ export class CreationPanel {
           h('p', { class: 'hint' }, 'Computes v = √(G(M+m)/r) perpendicular to the separation, in the plane parallel to XY where possible, plus the central body’s own velocity.'),
           h('div', { class: 'row-2' }, h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Around'), this.orbitCenter), h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Direction'), this.orbitDir)),
           orbitBtn,
+          h('details', { class: 'orbit-helper' }, h('summary', {}, 'From orbital elements'),
+            h('p', { class: 'hint' }, 'Places the body on the Keplerian orbit with these elements relative to the body chosen above (μ = G(M + m)). Angles are measured from the XY plane and the +X axis; i > 90° gives a retrograde orbit. For e ≥ 1 (parabolic or hyperbolic) enter the periapsis distance instead of a.'),
+            h('div', { class: 'row-2' }, this.elA.el, this.elE.el),
+            h('div', { class: 'row-2' }, this.elI.el, this.elRaan.el),
+            h('div', { class: 'row-2' }, this.elArgp.el, this.elM.el),
+            elementsBtn),
           this.orbitMsg),
       ),
+      this.surfaceBox,
       this.error,
       h('div', { class: 'form-actions sticky' },
         h('button', { class: 'btn', type: 'button', onclick: () => this.close(true) }, 'Cancel'),
@@ -176,6 +205,9 @@ export class CreationPanel {
     this.volume.set(1.08321e21);
     this.vel.set({ x: 0, y: 0, z: 0 });
     this.speedCtl.refresh();
+    this.rotation.set({ x: 0, y: 0, z: 0 });
+    this.albedo.set(DEFAULT_ALBEDO.planet);
+    this.surfaceBox.hidden = false;
     this.orbitMsg.textContent = '';
     this.bh.refresh();
     this.syncWormhole();
@@ -226,6 +258,34 @@ export class CreationPanel {
     this.speedCtl.refresh();
     const period = (2 * Math.PI * dist) / speed;
     this.orbitMsg.textContent = `Relative speed ${formatNumber(speed, 5)} m/s, period ≈ ${formatNumber(period, 4)} s. (Other bodies will perturb this two-body estimate.)`;
+  }
+
+  private applyElements(): void {
+    const center = this.cb.bodies().find((b) => b.id === this.orbitCenter.value);
+    if (!center) return void (this.orbitMsg.textContent = 'Create a central body first.');
+    const m = this.mass.value();
+    const a = this.elA.value(), e = this.elE.value();
+    const deg = Math.PI / 180;
+    const angles = [this.elI, this.elRaan, this.elArgp, this.elM].map((f) => f.value() * deg);
+    if (!(m > 0) || !(a > 0) || !(e >= 0) || angles.some((x) => !Number.isFinite(x))) return void (this.orbitMsg.textContent = 'Enter a positive mass, a > 0, e ≥ 0 and numeric angles.');
+    if (!(angles[0] >= 0 && angles[0] <= Math.PI)) return void (this.orbitMsg.textContent = 'Inclination must be between 0° and 180°.');
+    const q = e < 1 ? periapsisFromA(a, e) : a;
+    const mu = G * (center.mass + m);
+    try {
+      const st = elementsToState(mu, { e, q, i: angles[0], raan: angles[1], argp: angles[2], meanAnomaly: angles[3] });
+      const p = { x: center.position.x + st.position.x, y: center.position.y + st.position.y, z: center.position.z + st.position.z };
+      this.pos.set(p);
+      this.vel.set({ x: center.velocity.x + st.velocity.x, y: center.velocity.y + st.velocity.y, z: center.velocity.z + st.velocity.z });
+      this.speedCtl.refresh();
+      this.updatePreview();
+      const o = stateToElements(mu, st.position, st.velocity);
+      const r = Math.hypot(st.position.x, st.position.y, st.position.z);
+      const contact = center.radius + radiusFromVolume(this.volume.value());
+      const warn = o.q <= contact ? ' ⚠ Periapsis is inside the central body: this is a collision course.' : '';
+      this.orbitMsg.textContent = `${CONIC_LABELS[conicOf(o)]} orbit round ${center.name}: distance now ${formatNumber(r, 4)} m, periapsis ${formatNumber(o.q, 4)} m${Number.isFinite(o.Q) ? `, apoapsis ${formatNumber(o.Q, 4)} m, period ${formatNumber(o.period, 4)} s` : ''}. Other bodies will perturb this two-body orbit.${warn}`;
+    } catch (err) {
+      this.orbitMsg.textContent = (err as Error).message;
+    }
   }
 
   private updateDerived(): void {
@@ -294,6 +354,19 @@ export class CreationPanel {
         return;
       }
       if (Math.hypot(spin.x, spin.y, spin.z) > 0) def.spin = spin;
+    } else if (def.type !== 'wormhole') {
+      const w = this.rotation.value();
+      const al = this.albedo.value();
+      if (!w) {
+        this.error.textContent = 'Rotation period and axis angles must be numbers.';
+        return;
+      }
+      if (!(al >= 0 && al <= 1)) {
+        this.error.textContent = 'Albedo must be between 0 and 1.';
+        return;
+      }
+      if (Math.hypot(w.x, w.y, w.z) > 0) def.angularVelocity = w;
+      def.albedo = al;
     }
     const v = validateDefinition(def);
     if (!v.ok) {

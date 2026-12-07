@@ -198,3 +198,39 @@ export function bindBlackHoleVolume(
   mass.input.addEventListener('input', refresh);
   return { note, refresh, spin: () => (type.value === 'blackhole' ? spin.value() : { x: 0, y: 0, z: 0 }) };
 }
+
+export interface RotationField {
+  el: HTMLElement;
+  /** Angular velocity vector (rad/s), or null when a field is invalid. */
+  value(): Vec3 | null;
+  set(omega: Vec3): void;
+}
+
+/**
+ * Rotation of an ordinary body: sidereal period (0 = not rotating; negative = retrograde, i.e. about the
+ * opposite axis) and the direction of the spin axis as a tilt from +Z and an azimuth. The axis tilt from +Z
+ * equals the axial tilt (obliquity) for a body orbiting in the XY plane.
+ */
+export function rotationField(initial: Vec3): RotationField {
+  const period = numberField('Rotation period', 'h (0 = none)', 0);
+  const tilt = numberField('Axis tilt from +Z', '°', 0);
+  const az = numberField('Axis azimuth', '°', 0);
+  const set = (w: Vec3) => {
+    const m = Math.hypot(w.x, w.y, w.z);
+    period.set(m > 0 ? Number(((2 * Math.PI) / m / 3600).toPrecision(8)) : 0);
+    tilt.set(m > 0 ? Number(((Math.acos(Math.max(-1, Math.min(1, w.z / m))) * 180) / Math.PI).toPrecision(6)) : 0);
+    az.set(m > 0 && Math.hypot(w.x, w.y) > 0 ? Number(((Math.atan2(w.y, w.x) * 180) / Math.PI).toPrecision(6)) : 0);
+  };
+  set(initial);
+  const value = (): Vec3 | null => {
+    const P = period.value() * 3600, t = (tilt.value() * Math.PI) / 180, p = (az.value() * Math.PI) / 180;
+    if (!Number.isFinite(P) || !Number.isFinite(t) || !Number.isFinite(p)) return null;
+    if (P === 0) return { x: 0, y: 0, z: 0 };
+    const w = (2 * Math.PI) / P; // negative period: retrograde rotation
+    return { x: w * Math.sin(t) * Math.cos(p), y: w * Math.sin(t) * Math.sin(p), z: w * Math.cos(t) };
+  };
+  const el = h('fieldset', { class: 'vec-field' }, h('legend', {}, 'Rotation'),
+    h('div', { class: 'vec-row' }, period.el, tilt.el, az.el),
+    h('p', { class: 'hint' }, 'Sidereal period (Earth 23.934 h; negative = retrograde). Tilt 0°: spinning counter-clockwise about +Z; for an orbit in the XY plane the tilt is the axial tilt (Earth 23.44°). Rotation is shown on the body and enters angular momentum: a merger turns the impact’s orbital angular momentum into rotation.'));
+  return { el, value, set };
+}

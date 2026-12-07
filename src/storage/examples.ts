@@ -14,6 +14,16 @@ function body(name: string, type: BodyDefinition['type'], color: string, mass: n
   return { id: id(), name, type, color, mass, volume, position: { x: p[0], y: p[1], z: p[2] }, velocity: { x: v[0], y: v[1], z: v[2] }, trailVisible: true };
 }
 
+/**
+ * Adds a real rotation: sidereal period (hours, negative = retrograde) and obliquity (degrees) to the ecliptic
+ * (+Z) normal, tilted towards −Y (the axis direction is otherwise arbitrary).
+ */
+function spin(d: BodyDefinition, periodHours: number, tiltDeg: number): BodyDefinition {
+  const w = (2 * Math.PI) / (periodHours * 3600);
+  const t = (tiltDeg * Math.PI) / 180;
+  return { ...d, angularVelocity: { x: 0, y: -w * Math.sin(t), z: w * Math.cos(t) } };
+}
+
 /** Shifts velocities so total momentum is zero (keeps the system from drifting off-screen). */
 function zeroMomentum(defs: BodyDefinition[]): BodyDefinition[] {
   const M = defs.reduce((s, d) => s + d.mass, 0);
@@ -23,7 +33,7 @@ function zeroMomentum(defs: BodyDefinition[]): BodyDefinition[] {
 
 function build(name: string, defs: BodyDefinition[], settings: Partial<Settings>): SaveData {
   const s = { ...DEFAULT_SETTINGS, showTrajectories: true, ...settings, relativity: true };
-  const sim = new Simulation({ dt: s.timestep, softening: s.softening, collisionMode: s.collisionMode, restitution: s.restitution, relativity: s.relativity, gravitationalWaves: s.gravitationalWaves });
+  const sim = new Simulation({ dt: s.timestep, softening: s.softening, collisionMode: s.collisionMode, restitution: s.restitution, relativity: s.relativity, gravitationalWaves: s.gravitationalWaves, integrator: s.integrator, substepEta: s.substepEta, maxSubsteps: s.maxSubsteps });
   for (const d of defs) sim.addBody(d);
   return snapshotSimulation(sim, s, name);
 }
@@ -44,9 +54,9 @@ export const EXAMPLES: Example[] = [
       build(
         'Sun, Earth and Moon',
         zeroMomentum([
-          body('Sun', 'star', '#ffd27a', SUN.mass, SUN.volume, [0, 0, 0], [0, 0, 0]),
-          body('Earth', 'planet', '#4f8fe6', 5.972e24, 1.08321e21, [AU, 0, 0], [0, 29780, 0]),
-          body('Moon', 'moon', '#c8c8c8', 7.342e22, 2.1958e19, [AU + 3.844e8, 0, 0], [0, 29780 + 1022, 0]),
+          spin(body('Sun', 'star', '#ffd27a', SUN.mass, SUN.volume, [0, 0, 0], [0, 0, 0]), 609.12, 7.25),
+          spin(body('Earth', 'planet', '#4f8fe6', 5.972e24, 1.08321e21, [AU, 0, 0], [0, 29780, 0]), 23.9345, 23.44),
+          spin(body('Moon', 'moon', '#c8c8c8', 7.342e22, 2.1958e19, [AU + 3.844e8, 0, 0], [0, 29780 + 1022, 0]), 655.72, 1.54),
         ]),
         { timestep: 600, timeRate: 86400 * 4, collisionMode: 'merge' },
       ),
@@ -55,19 +65,20 @@ export const EXAMPLES: Example[] = [
     name: 'Inner solar system',
     description: 'Sun with Mercury, Venus, Earth and Mars on (approximately) their real orbits, including small inclinations.',
     build: () => {
-      const planets: [string, string, number, number, number, number][] = [
-        ['Mercury', '#a8a29e', 3.301e23, 6.083e19, 0.387, 7.0],
-        ['Venus', '#e8c27a', 4.867e24, 9.2843e20, 0.723, 3.4],
-        ['Earth', '#4f8fe6', 5.972e24, 1.08321e21, 1.0, 0],
-        ['Mars', '#d0603a', 6.417e23, 1.6318e20, 1.524, 1.85],
+      // name, colour, mass, volume, a (AU), inclination (°), sidereal rotation (h; negative = retrograde), obliquity (°)
+      const planets: [string, string, number, number, number, number, number, number][] = [
+        ['Mercury', '#a8a29e', 3.301e23, 6.083e19, 0.387, 7.0, 1407.6, 0.03],
+        ['Venus', '#e8c27a', 4.867e24, 9.2843e20, 0.723, 3.4, -5832.5, 2.64],
+        ['Earth', '#4f8fe6', 5.972e24, 1.08321e21, 1.0, 0, 23.9345, 23.44],
+        ['Mars', '#d0603a', 6.417e23, 1.6318e20, 1.524, 1.85, 24.6229, 25.19],
       ];
       const defs = [body('Sun', 'star', '#ffd27a', SUN.mass, SUN.volume, [0, 0, 0], [0, 0, 0])];
-      planets.forEach(([n, c, m, vol, a, incDeg], i) => {
+      planets.forEach(([n, c, m, vol, a, incDeg, rot, tilt], i) => {
         const r = a * AU;
         const ang = i * 1.7;
         const inc = (incDeg * Math.PI) / 180;
         const v = vc(SUN.mass, r);
-        defs.push(body(n, 'planet', c, m, vol, [r * Math.cos(ang), r * Math.sin(ang), 0], [-v * Math.sin(ang) * Math.cos(inc), v * Math.cos(ang) * Math.cos(inc), v * Math.sin(inc)]));
+        defs.push(spin(body(n, 'planet', c, m, vol, [r * Math.cos(ang), r * Math.sin(ang), 0], [-v * Math.sin(ang) * Math.cos(inc), v * Math.cos(ang) * Math.cos(inc), v * Math.sin(inc)]), rot, tilt));
       });
       return build('Inner solar system', zeroMomentum(defs), { timestep: 1800, timeRate: 86400 * 8 });
     },

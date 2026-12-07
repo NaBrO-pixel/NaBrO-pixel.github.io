@@ -5,10 +5,15 @@ import { iscoRadiusRg } from '../physics/Kerr';
 import { CRITICAL_IMPACT, tracePhoton } from '../physics/LightBending';
 import type { CameraController } from './CameraController';
 import { accretionDiskTexture, glowTexture, photonRingTexture, ringTexture } from './textures';
+import { createPlanetMaterial, exposure, MAX_OCCLUDERS, MAX_STARS, surfaceTexture, type PlanetUniforms } from './PlanetMaterial';
+import { EARTH_MASS } from '../physics/constants';
+import { flux } from '../physics/BodyProperties';
 
 interface BodyVisual {
   mesh: THREE.Mesh;
-  material: THREE.MeshStandardMaterial | THREE.MeshBasicMaterial;
+  material: THREE.MeshStandardMaterial | THREE.MeshBasicMaterial | THREE.ShaderMaterial;
+  /** Realistic-lighting material's uniforms (planets, moons, custom bodies). */
+  planet: PlanetUniforms | null;
   glow: THREE.Sprite | null;
   /** Black holes only: accretion disc (in the XY plane) and camera-facing photon ring. */
   disk: THREE.Mesh | null;
@@ -29,7 +34,10 @@ interface BodyVisual {
 }
 
 const MAX_STAR_LIGHTS = 4;
+const WHITE = new THREE.Color(0xffffff);
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
+const Y_AXIS = new THREE.Vector3(0, 1, 0);
+const axisTmp = new THREE.Vector3();
 const tmp2 = new THREE.Vector3();
 const q = new THREE.Quaternion();
 const qz = new THREE.Quaternion();
@@ -96,6 +104,15 @@ export class BodyRenderer {
   readonly renderState = new Map<string, { position: THREE.Vector3; displayRadius: number }>();
   /** Draw the light-ray fan round black holes (View → Light rays around black holes). */
   showLightRays = false;
+  /** Inverse-square starlight with eclipses (PlanetMaterial); otherwise Three.js point lights without falloff. */
+  private realistic = true;
+
+  setRealisticLighting(on: boolean): void {
+    if (on === this.realistic) return;
+    this.realistic = on;
+    for (const v of this.visuals.values()) this.disposeVisual(v);
+    this.visuals.clear(); // recreated with the other material on the next sync
+  }
 
   constructor(scene: THREE.Scene, overlay: THREE.Scene = scene) {
     scene.add(this.group);
@@ -128,13 +145,18 @@ export class BodyRenderer {
     const color = new THREE.Color(body.color);
     const bh = body.type === 'blackhole';
     const wh = body.type === 'wormhole';
+    const kind = body.type === 'moon' ? 'cratered' : body.mass > 10 * EARTH_MASS && body.density < 2500 ? 'gas' : 'rocky';
     const material =
       body.type === 'star' || bh || wh
         ? new THREE.MeshBasicMaterial(
             // a wormhole throat is see-through: its swirl is drawn inside it
             wh ? { color: color.clone().multiplyScalar(0.12), transparent: true, opacity: 0.85, depthWrite: false } : { color: bh ? 0x000000 : color },
           )
-        : new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0, emissive: color.clone().multiplyScalar(0.05) });
+        : this.realistic
+          ? createPlanetMaterial(surfaceTexture(body.id, kind), color)
+          : new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0, emissive: color.clone().multiplyScalar(0.05), map: surfaceTexture(body.id, kind) });
+    const planet = material instanceof THREE.ShaderMaterial ? (material.uniforms as PlanetUniforms) : null;
+    if (planet) planet.atmosphere.value = body.type === 'planet' && body.mass > 0.05 * EARTH_MASS ? 0.55 : 0;
     const mesh = new THREE.Mesh(this.lowQuality ? this.geomLow : this.geomHigh, material);
     mesh.userData.bodyId = body.id;
     let glow: THREE.Sprite | null = null;
@@ -200,7 +222,7 @@ export class BodyRenderer {
     label.center.set(-0.08, 1.15);
     mesh.add(label);
     this.group.add(mesh);
-    return { mesh, material, glow, disk, photon, ergo, axis, rays, swirl, rim, label, labelText: text, type: body.type, color: body.color, name: body.name };
+    return { mesh, material, planet, glow, disk, photon, ergo, axis, rays, swirl, rim, label, labelText: text, type: body.type, color: body.color, name: body.name };
   }
 
   private disposeVisual(v: BodyVisual): void {
@@ -256,7 +278,9 @@ export class BodyRenderer {
       if (v.color !== b.color) {
         v.color = b.color;
         const c = new THREE.Color(b.color);
-        if (v.type === 'wormhole') v.material.color.copy(c).multiplyScalar(0.12);
+        if (v.planet) v.planet.color.value.copy(c);
+        else if (v.material instanceof THREE.ShaderMaterial) { /* no colour */ }
+        else if (v.type === 'wormhole') v.material.color.copy(c).multiplyScalar(0.12);
         else if (v.type !== 'blackhole') v.material.color.copy(c);
         if (v.swirl) v.swirl.material.color.copy(c);
         if (v.rim) v.rim.material.color.copy(c).lerp(new THREE.Color(0xffffff), 0.35);
@@ -296,6 +320,15 @@ export class BodyRenderer {
       const r = Math.max(b.radius, minR);
       v.mesh.position.copy(tmp);
       v.mesh.scale.setScalar(r);
+      // rotation: the sphere's poles (local ±Y) along the spin axis (+Z when not rotating), turned by the
+      // rotation phase the simulation integrates
+      if (!v.disk && !v.swirl) {
+        const w = b.angularVelocity;
+        const wl = Math.hypot(w.x, w.y, w.z);
+        axisTmp.set(0, 0, 1);
+        if (wl > 0) axisTmp.set(w.x / wl, w.y / wl, w.z / wl);
+        v.mesh.quaternion.setFromUnitVectors(Y_AXIS, axisTmp).multiply(qz.setFromAxisAngle(Y_AXIS, b.rotationPhase));
+      }
       v.label.visible = showLabels;
       if (v.disk && v.photon) {
         // Lengths in units of the gravitational radius GM/c², scaled to the drawn horizon size.
@@ -363,6 +396,7 @@ export class BodyRenderer {
       st.displayRadius = r;
     }
     this.updateLinks(bodies);
+    if (this.realistic) this.updatePlanetLighting(bodies, cam);
     // Lighting: the most massive stars become point lights; without stars a camera headlight is used.
     stars.sort((a, b) => b.b.mass - a.b.mass);
     for (let i = 0; i < MAX_STAR_LIGHTS; i++) {
@@ -388,6 +422,60 @@ export class BodyRenderer {
       const big = sel.displayRadius > ringMin * 4;
       this.selection.scale.setScalar(Math.max(sel.displayRadius * (big ? 1.35 : 2.9), ringMin * 2));
     } else this.selection.visible = false;
+  }
+
+  /**
+   * Realistic lighting uniforms: for every lit body, the stars (true positions, radii, inverse-square
+   * irradiance through a logarithmic exposure) and the bodies most able to eclipse them (largest angular
+   * size as seen from it). Physics positions are used for the geometry, rendered ones for the drawing.
+   */
+  private updatePlanetLighting(bodies: readonly CelestialBody[], cam: CameraController): void {
+    const stars = bodies.filter((b) => b.type === 'star').sort((a, b) => b.luminosity - a.luminosity).slice(0, MAX_STARS);
+    const solid = bodies.filter((b) => !b.isWormhole && b.type !== 'star');
+    for (const b of bodies) {
+      const v = this.visuals.get(b.id);
+      const u = v?.planet;
+      if (!u) continue;
+      const here = this.renderState.get(b.id)?.position;
+      if (!here) continue;
+      u.useHeadlight.value = stars.length === 0;
+      if (stars.length === 0) {
+        u.headlight.value.copy(cam.camera.position).sub(here);
+        continue;
+      }
+      let total = 0;
+      const E: number[] = [];
+      for (const s of stars) {
+        const d = Math.hypot(s.position.x - b.position.x, s.position.y - b.position.y, s.position.z - b.position.z);
+        const e = d > 0 ? flux(s.luminosity, d) : 0;
+        E.push(e);
+        total += e;
+      }
+      const bright = exposure(total);
+      u.starCount.value = stars.length;
+      stars.forEach((s, i) => {
+        const sp = this.renderState.get(s.id)?.position;
+        if (sp) u.starPos.value[i].copy(sp);
+        u.starRadius.value[i] = s.radius;
+        u.starColor.value[i].set(s.color).lerp(WHITE, 0.6);
+        u.starWeight.value[i] = total > 0 ? (bright * E[i]) / total : 0;
+      });
+      // occluders: largest angular size seen from this body
+      const cands: { o: CelestialBody; k: number }[] = [];
+      for (const o of solid) {
+        if (o === b) continue;
+        const d = Math.hypot(o.position.x - b.position.x, o.position.y - b.position.y, o.position.z - b.position.z);
+        if (d > 0) cands.push({ o, k: o.radius / d });
+      }
+      cands.sort((x, y) => y.k - x.k);
+      const n = Math.min(MAX_OCCLUDERS, cands.length);
+      for (let i = 0; i < n; i++) {
+        const o = cands[i].o;
+        const op = this.renderState.get(o.id)?.position;
+        if (op) u.occluders.value[i].set(op.x, op.y, op.z, o.radius);
+      }
+      u.occluderCount.value = n;
+    }
   }
 
   /** Returns the id of the nearest body hit by the ray, if any. */

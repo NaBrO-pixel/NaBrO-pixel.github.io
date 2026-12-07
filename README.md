@@ -18,6 +18,9 @@ paid services.
 - Direct-summation Newtonian N-body gravity, aᵢ = G Σⱼ mⱼ(rⱼ − rᵢ) / (|rⱼ − rᵢ|² + ε²)^{3/2}, with
   G = 6.67430 × 10⁻¹¹ m³ kg⁻¹ s⁻². Every body pulls on every other body; there is no fixed central star.
 - **Velocity Verlet** integration with a **fixed timestep and accumulator**, so results do not depend on the frame rate.
+  Settings → Advanced offers the **4th-order Yoshida** symplectic integrator (three Verlet stages per step: far smaller
+  errors at the same Δt), and the substep accuracy η and the maximum number of substeps. All physical constants
+  (G, c, σ, AU, M☉, R☉, L☉, M⊕, R⊕, day, year…) live in `src/physics/constants.ts`.
 - Configurable timestep Δt and softening length ε. Non-finite values are detected: the bad step is undone and the simulation pauses.
 - Collisions default to **Merge**, the realistic mode for planets and stars. When two planets touch, the outcome is
   decided from the impact (see *Collision outcomes* below). Merging bodies become one body once their
@@ -77,7 +80,46 @@ paid services.
   and spin come from numerical-relativity fits (36 + 29 M☉ gives ~62 M☉ spinning at χ ≈ 0.68, as GW150914 did), and the
   monitor shows its **ringdown**: the fundamental quasi-normal mode of the spinning (Kerr) remnant (~280 Hz here),
   starting from the inspiral's last amplitude and phase. The chart then keeps the whole chirp–merger–ringdown on screen.
-- Statistics: total mass, kinetic/potential/mechanical energy, linear and angular momentum, centre of mass, and drift since the last change.
+- **Scientific dashboard** (View → Statistics panel): elapsed time, simulation speed, Δt, substeps in the last step
+  (with a warning at the cap), integrator, collisions logged; total mass, kinetic/potential/mechanical energy, linear
+  momentum, angular momentum (orbital **plus spin**), centre of mass; the energy drift since the last change, the largest
+  drift so far, and the angular-momentum drift, with warnings when they grow.
+- **Rotation and angular momentum**: every planet, moon and star can spin (rotation period, negative for retrograde,
+  and axis tilt/azimuth in the creation and edit forms). The examples use real rotation periods and obliquities
+  (Earth 23.93 h, 23.44°; Venus retrograde). Spin angular momentum I·ω with I = 0.4 m r² (uniform sphere) is part of
+  the totals, a merger turns the orbital angular momentum of the impact into the spin of the merged body (ω = L/I),
+  and fragmentation gives the remnant the angular momentum left over, so the total is conserved exactly in
+  every collision outcome except inelastic bounces, which are frictionless (spins unchanged, and the impulse acts along
+  the line of centres, so angular momentum is conserved there too). Rotation does not affect gravity (no oblateness).
+- **Collision diagnostics** (View menu): every contact with its kind (merge, bounce, fragmentation, graze, capture),
+  participants, simulated time (start of step + fraction of the step at first contact), relative velocity, impact
+  speed, contact normal and the participants' momentum, kinetic energy and angular momentum before and after. The
+  kinetic energy that disappears becomes heat, which is not modelled. Bounce mode now defaults to a low restitution
+  e = 0.1 (a bounce keeps e² = 1 % of the normal-impact energy), and bodies left touching after a bounce are treated as a
+  resting contact (e = 0, not logged as new collisions), so they cannot gain energy by bouncing on every step.
+- **Orbital mechanics** (`OrbitalMechanics.ts`): each body's **primary** is found from the Hill-sphere hierarchy (the Moon
+  orbits the Earth, the Earth the Sun). The properties panel shows the osculating orbital elements about it — semi-major
+  axis a, eccentricity e, inclination i, longitude of the ascending node Ω, argument of periapsis ω, mean anomaly M (and
+  true anomaly ν), periapsis and apoapsis, period, specific orbital energy — with the trajectory class (circular,
+  elliptical, parabolic, hyperbolic, radial) and status (captured, escape, unbound flyby, collision course). The
+  elements are exact only for an isolated pair: a **two-body accuracy** row gives the perturbation |a − a₂ᵦ|/|a₂ᵦ| from
+  the other bodies, and flags the elements as approximate. Bodies can be **created from orbital elements** (a or q, e, i,
+  Ω, ω, M) relative to any body, with Kepler, hyperbolic and Barker solvers for every conic.
+- **Lagrange points** of a body and its primary (circular restricted three-body problem: collinear points by root
+  finding, L4/L5 equilateral) with their stability (Routh criterion), in the panel and as markers in the view.
+- **Tides (estimates)**: Roche limits (fluid 2.44 R(ρ_p/ρ_s)^{1/3}, rigid R(2ρ_p/ρ_s)^{1/3}), the tidal acceleration
+  2GMR/d³ across the body, the equilibrium tidal bulge h₂(M/m)R⁴/d³ and the tidal-locking time (Gladman et al. 1996,
+  with assumed Q = 100, k₂ = 0.3). These are labelled estimates: bodies are rigid point masses for the motion, and tidal
+  forces do not act on them.
+- **Radiation**: a star's luminosity from the main-sequence mass–luminosity relation (L ∝ M⁴ near 1 M☉), its effective
+  temperature from Stefan–Boltzmann, the starlight flux every body receives (inverse square, summed over stars) and its
+  black-body equilibrium temperature from its Bond albedo (Earth: 1361 W/m², 254.6 K).
+- **Trajectory prediction** (View → Predicted trajectories): dashed future paths computed by a **separate copy** of the
+  simulation (the main simulation is never touched) with the same physics, timestep, integrator and collisions, over a
+  configurable duration and number of points (Settings → Advanced). It is worked on a few milliseconds per frame,
+  restarts whenever bodies or settings change, and every 3 s while running. Past paths are the solid trails. If the
+  requested duration would need more than 200 000 steps, the prediction uses a longer step. In chaotic systems a
+  prediction is only valid until the first small difference grows.
 
 **Bodies**
 - **+ CREATE BODY** panel with name, type (Planet/Star/Moon/Black Hole/Wormhole/Custom), colour, X/Y/Z position (m), mass (kg),
@@ -138,6 +180,17 @@ paid services.
 - **Zoom**: − / + buttons (and `-` / `+` keys) zoom smoothly by a fixed step. Wheel/pinch sensitivity is adjustable under
   Settings → Camera; on touch screens it defaults to a gentler 0.45 (a pinch that doubles the finger gap zooms about 1.4×).
 - Per-body 3D trajectories in ring buffers. You can hide them per body, clear them, and set the maximum length.
+- **Selected body's orbit** (View menu): its osculating conic about its primary, the orbital plane (faint disc),
+  periapsis (Pe) and apoapsis (Ap) markers, and optionally its Lagrange points L1–L5.
+- **Gravitational potential** (View menu): a grid around the view centre whose depth shows Φ = −Σ Gm/r on a
+  logarithmic scale; hover to read Φ in J/kg. This is a visualisation of a scalar field, not curved space: the depth
+  axis has no physical length.
+- **Realistic lighting** (View menu, on by default): planets and moons are lit by the actual stars from their true
+  directions, with brightness from the received flux on a logarithmic exposure (inverse-square falloff), **eclipses and
+  shadows** computed exactly for spheres (the fraction of each star's disc hidden by every other body: umbra,
+  penumbra and annular eclipses), a limb glow for planets with atmospheres (a visual approximation, not radiative
+  transfer) and a procedural surface texture (decorative) that turns with the body's rotation and axial tilt. Without
+  stars, a headlight is used.
 - Velocity, acceleration and gravitational-force arrows. Directions are the true directions and lengths are
   proportional to the magnitudes; the display scale is shown in a legend. Object labels can be toggled.
 - A logarithmic depth buffer and origin-relative trajectory buffers keep rendering correct from metres up to
@@ -207,6 +260,9 @@ npm run test       # Vitest physics/unit tests
 | `LightBending.test.ts` | Shadow 3√3 GM/c², turning point, weak-field 4GM/(c²b) and the Sun's 1.75″, next-order term, strong-field log divergence (Bozza), traced geodesics vs the exact deflection and capture at b_c, photon-sphere loop, Einstein ring, the shader table |
 | `GravitationalWaves.test.ts` | Peters power, da/dt, merger time vs (5/256)c⁵a⁴/(G³m₁m₂M), energy balance, momentum conservation, strain amplitude and phase, remnant mass, ringdown mode (frequency, damping, continuity), off by default, save/load, merger example |
 | `Wormhole.test.ts` | Transport with relative velocity kept, swept detection, no collisions, unlinked mouths inert, save/load and broken links, RESET, example jump from 1 AU to ~1.6 AU |
+| `Verification.test.ts` | The ten mandatory checks: (A) a circular orbit stays circular for 10 years; (B) an ellipse reaches a(1 − e), a(1 + e) with the Kepler period; (C) three bodies attract pairwise; (D) momentum conserved through close encounters; (E) bounded energy error for Verlet, much smaller for Yoshida; (F) collisions never create energy: merge dissipates, bounce at e = 0.1 loses energy each time and resting contact gains none; (G) 3000 km/s impacts of 1 km bodies cannot tunnel; (H) merge conserves mass, momentum, volume and angular momentum into spin; (I) a binary orbits its fixed barycentre; (J) SI constants and accelerations |
+| `OrbitalMechanics.test.ts` | Elements ↔ state round trips for every conic, vis-viva, Kepler's equation, classification (circular, elliptical, parabolic, hyperbolic, captured, escape, flyby, collision course), Hill primaries, Lagrange points (Sun–Earth, Earth–Moon, force balance, Routh stability), Roche limits and tides, prediction that never changes the simulation and reproduces it exactly |
+| `AngularMomentum.test.ts` | Orbital + spin angular momentum conserved exactly through fragmentation and black-hole capture, rotation phase, Yoshida 4th-order convergence |
 | `SaveManager.test.ts` | Save/load round trip of all properties and settings (TEST 10), localStorage slots, rejecting malformed or malicious files |
 
 Manual checks in the browser:
@@ -241,13 +297,19 @@ src/
   main.ts                 entry point (WebGL check, starts App)
   App.ts                  wires simulation, rendering, UI and storage; frame loop
   settings.ts             settings model and defaults
-  physics/                GravityEngine, Integrator (Velocity Verlet), CollisionSystem, Statistics,
-                          Simulation (fixed-timestep driver), vector, constants
+  physics/                constants (all physical constants), GravityEngine, Integrator (Verlet, Yoshida),
+                          Simulation (fixed-timestep driver, adaptive substeps), CollisionSystem (continuous
+                          detection, merge/bounce/fragmentation, diagnostics), CollisionOutcomes, Fragmentation,
+                          Statistics, BodyProperties (ρ, g, v_esc, I, luminosity, temperatures),
+                          OrbitalMechanics (elements, classification, primaries, Lagrange points), Tidal,
+                          TrajectoryPredictor, Analysis (per-body summary for the UI), Relativity, Spin,
+                          GravitationalWaves, LightBending, vector
   objects/                CelestialBody (data model), BodyFactory (validation, parsing, presets)
-  rendering/              SceneManager, CameraController, BodyRenderer, TrajectoryRenderer,
-                          VectorRenderer, PlacementController, AdaptiveGrid, OrientationGizmo
+  rendering/              SceneManager, CameraController, BodyRenderer, PlanetMaterial (stars, eclipses,
+                          rotation), TrajectoryRenderer, OrbitOverlay (predictions, orbit, Pe/Ap, Lagrange,
+                          potential surface), VectorRenderer, PlacementController, AdaptiveGrid, OrientationGizmo
   ui/                     TopBar, Toolbar, ObjectPanel, PropertiesPanel, CreationPanel,
-                          StatisticsPanel, dialogs, Modal, fields, format, dom
+                          StatisticsPanel, CollisionLogPanel, dialogs, Modal, fields, format, dom
   storage/                SaveManager (localStorage + JSON, validation), serialize, examples
   styles/main.css
 tests/                    Vitest unit tests
@@ -280,8 +342,20 @@ tests/                    Vitest unit tests
   with the remnants. Hit-and-run and grazing contacts are resolved as a slide with the normal speed removed. The
   scaling laws were fitted to
   rocky and icy bodies (c* = 1.9, μ̄ = 0.36, bulk density ρ₁ = 1000 kg/m³) and carry their own uncertainty (the
-  fits scatter by tens of per cent). A merger keeps the orbital angular momentum of the impact only for black holes
-  (as spin); a merged planet or star has no spin, so that angular momentum is lost.
+  fits scatter by tens of per cent). The merged body and the remnant of a fragmentation take the impact's angular
+  momentum as spin, which can exceed the break-up rate (shown in the properties panel) for grazing mergers: a real body
+  would shed mass or form a disc.
+- **Not implemented**: reverse simulation (a symplectic integrator can run backwards, but collisions, merges,
+  fragmentation and radiation reaction are irreversible, so a reversed run would not retrace the past; trails show the
+  past instead); Barnes–Hut or GPU gravity (direct summation is exact and fast enough for the ~100-body target);
+  tidal forces in the motion, tidal disruption and tidal heating (estimates only); oblateness (J₂) from rotation;
+  friction between touching bodies; atmospheric scattering beyond the limb glow; shadows on non-spherical shapes.
+- **Orbital elements** are osculating two-body elements relative to the primary: in multi-body systems they change
+  with time, and the "two-body accuracy" row shows by how much. Parabolic means e within 0.001 of 1; circular means
+  e < 0.005. Lagrange points assume circular orbits and that the pair dominates.
+- **Realistic lighting** is display only. Brightness is compressed logarithmically so outer planets stay visible;
+  eclipses use at most 4 stars and the 6 nearest other bodies as occluders; light falls off with the inverse square of
+  distance but there is no light-travel time.
 - **Adaptive substepping** changes the step size during an encounter, which gives up Velocity Verlet's exact time
   symmetry for that step: energy errors there are small (≈ 10⁻⁵ of the encounter energy at η = 3 %) but no longer
   strictly bounded. Substeps are capped at 256 per step, so a near-collision of point masses (zero softening) can still
@@ -314,7 +388,8 @@ tests/                    Vitest unit tests
   trajectories, vectors, glows) are not lensed. Lensing runs only while a shadow is at least half a pixel across.
 - **Spin** affects motion only through the leading spin–orbit term: frame dragging is
   accurate far from the hole (the next-order correction is ~8% at 100 GM/c², ~2% at 400 GM/c²) and qualitative close
-  in. Spin precession comes from spin–orbit coupling only. Stars and planets have no spin. The spin is not restored
+  in. Spin precession comes from spin–orbit coupling only. Stars and planets spin (for angular momentum and display) but
+  their spin does not affect gravity (no spin–orbit term for them). The spin is not restored
   by the instability rollback.
 - **Merging** gives the new body the name and colour of the heavier body, and the trails of the original bodies are removed.
 - Bodies added at t > 0 use their state at creation as their initial condition for RESET.

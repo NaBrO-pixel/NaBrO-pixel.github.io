@@ -5,6 +5,11 @@ import type { BodyDefinition } from './objects/CelestialBody';
 import { COLLISION_MODE_LABELS } from './physics/CollisionSystem';
 import { Simulation } from './physics/Simulation';
 import { computeStatistics } from './physics/Statistics';
+import { INTEGRATOR_SHORT_LABELS } from './physics/Integrator';
+import { analyseBody, potentialAtPoint, type BodyAnalysis } from './physics/Analysis';
+import { TrajectoryPredictor } from './physics/TrajectoryPredictor';
+import { OrbitOverlay, PotentialSurface } from './rendering/OrbitOverlay';
+import { CollisionLogPanel } from './ui/CollisionLogPanel';
 import { BodyRenderer } from './rendering/BodyRenderer';
 import type { ViewPreset } from './rendering/CameraController';
 import { PlacementController } from './rendering/PlacementController';
@@ -66,6 +71,16 @@ export class App {
   private gwPanel!: GravitationalWavePanel;
   private gwWaves!: GravitationalWaveRenderer;
   private selBar!: { root: HTMLElement; dot: HTMLElement; name: HTMLElement };
+  private orbitOverlay: OrbitOverlay;
+  private potential: PotentialSurface;
+  private potentialAccum = 0;
+  private potentialReadout!: HTMLElement;
+  private predictor = new TrajectoryPredictor();
+  private predictionSig = '';
+  private predictionAge = 0;
+  private collisionPanel!: CollisionLogPanel;
+  /** Analysis of the selected body (orbit, Lagrange points…), refreshed with the panels. */
+  private analysis: BodyAnalysis | null = null;
 
   constructor() {
     this.scene = new SceneManager($('viewport'), $('gizmo-anchor'));
@@ -77,6 +92,8 @@ export class App {
     this.bodyRenderer = new BodyRenderer(s3, aids);
     this.vectors = new VectorRenderer(aids);
     this.placement = new PlacementController(aids);
+    this.orbitOverlay = new OrbitOverlay(aids);
+    this.potential = new PotentialSurface(aids);
 
     this.sim.onMerge = (e) => {
       const [a, b] = e.removed;
@@ -215,6 +232,9 @@ export class App {
     this.gwPanel = new GravitationalWavePanel($('gw-panel'), () => this.setSetting('showGwPanel', false));
     this.gwWaves = new GravitationalWaveRenderer(this.scene.overlay);
     this.stats.onClose = () => this.setSetting('showStats', false);
+    this.collisionPanel = new CollisionLogPanel($('collision-panel'), () => this.setSetting('showCollisionLog', false));
+    this.potentialReadout = h('div', { class: 'potential-readout mono', hidden: true });
+    document.body.append(this.potentialReadout);
 
     new TopBar(
       $('topbar'),
@@ -606,11 +626,29 @@ export class App {
     });
     canvas.addEventListener('dblclick', (e) => this.onDoubleTap(e.clientX, e.clientY));
     canvas.addEventListener('pointermove', (e) => {
+      if (this.settings.showPotential && !this.placement.picking && e.pointerType === 'mouse') this.showPotentialAt(e.clientX, e.clientY);
       if (!this.placement.picking) return;
       const p = this.placement.intersect(this.scene.ndc(e.clientX, e.clientY), this.scene.camera);
       this.placement.setHover(p);
       this.creation.showHover(p);
     });
+  }
+
+  /** Readout of the gravitational potential where the pointer meets the potential surface's plane. */
+  private showPotentialAt(x: number, y: number): void {
+    const ray = this.scene.raycaster(x, y).ray;
+    const plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -this.potential.planeZ);
+    const p = ray.intersectPlane(plane, new THREE.Vector3());
+    const el = this.potentialReadout;
+    if (!p || this.sim.bodies.length === 0) {
+      el.hidden = true;
+      return;
+    }
+    const phi = potentialAtPoint({ x: p.x, y: p.y, z: p.z }, this.sim.bodies, this.sim.params.G, this.sim.params.softening);
+    el.hidden = false;
+    el.textContent = `Φ = ${formatNumber(phi, 4)} J/kg   (x ${formatNumber(p.x, 3)}, y ${formatNumber(p.y, 3)} m)`;
+    el.style.left = `${x + 14}px`;
+    el.style.top = `${y + 14}px`;
   }
 
   private onTap(x: number, y: number): void {
@@ -700,7 +738,12 @@ export class App {
     s = { ...s, relativity: true }; // relativity is always on
     const prev = this.settings;
     this.settings = s;
-    this.sim.setParams({ dt: s.timestep, softening: s.softening, collisionMode: s.collisionMode, restitution: s.restitution, relativity: s.relativity, gravitationalWaves: s.gravitationalWaves });
+    this.sim.setParams({
+      dt: s.timestep, softening: s.softening, collisionMode: s.collisionMode, restitution: s.restitution,
+      relativity: s.relativity, gravitationalWaves: s.gravitationalWaves,
+      integrator: s.integrator, substepEta: s.substepEta, maxSubsteps: s.maxSubsteps,
+    });
+    this.bodyRenderer.setRealisticLighting(s.realisticLighting);
     this.trails.setMaxPoints(s.trailMaxPoints);
     if (prev.lowQuality !== s.lowQuality || s === prev) {
       this.scene.setLowQuality(s.lowQuality);
@@ -713,13 +756,16 @@ export class App {
     this.scene.lensingEnabled = s.lensing;
     this.bodyRenderer.showLightRays = s.showLightRays;
     $('stats-panel').hidden = !s.showStats;
+    $('collision-panel').hidden = !s.showCollisionLog;
+    if (!s.showPotential) this.potentialReadout.hidden = true;
+    this.predictionSig = ''; // settings may change the physics: predict again
     $('gw-panel').hidden = !(s.gravitationalWaves && s.showGwPanel);
     if (!s.gravitationalWaves) {
       this.gwPanel.clear();
       this.gwWaves.clear();
     }
     this.toolbar.setSpeedDisplay(s.speedMultiplier);
-    if (prev.collisionMode !== s.collisionMode || prev.timestep !== s.timestep || prev.softening !== s.softening) this.stats.resetReference();
+    if (prev.collisionMode !== s.collisionMode || prev.timestep !== s.timestep || prev.softening !== s.softening || prev.integrator !== s.integrator) this.stats.resetReference();
     this.changed = true;
   }
 
@@ -766,6 +812,13 @@ export class App {
       toggle('Background stars', 'showStars'),
       toggle('Gravitational lensing (light bending)', 'lensing'),
       toggle('Light rays around black holes', 'showLightRays'),
+      toggle('Realistic lighting (stars, eclipses)', 'realisticLighting'),
+      { separator: true, label: '' },
+      { label: 'Orbits & fields', heading: true },
+      toggle('Predicted trajectories (dashed)', 'showPredictions'),
+      toggle('Selected body: orbit, plane, Pe/Ap', 'showOrbit'),
+      toggle('Selected body: Lagrange points', 'showLagrange'),
+      toggle('Gravitational potential (visualisation)', 'showPotential'),
       { separator: true, label: '' },
       { label: 'Reset view', action: () => this.setView('reset') },
       { label: 'Top view', action: () => this.setView('top') },
@@ -777,6 +830,7 @@ export class App {
       { label: 'Properties panel', checked: () => !body.contains('right-collapsed'), action: () => this.togglePanel('right') },
       toggle('Statistics panel', 'showStats'),
       toggle('Gravitational-wave monitor', 'showGwPanel'),
+      toggle('Collision diagnostics', 'showCollisionLog'),
       { separator: true, label: '' },
       { label: 'Clear all trajectories', action: () => this.trails.clearAll() },
       toggle('Reduced visual quality', 'lowQuality'),
@@ -906,7 +960,9 @@ export class App {
     const sel = this.selectedId ? this.sim.getBody(this.selectedId) ?? null : null;
     if (this.selectedId && !sel) this.selectedId = null;
     this.objectPanel.setBodies(this.sim.bodies, this.selectedId);
+    this.analysis = sel && !sel.isWormhole ? analyseBody(sel, this.sim.bodies, this.sim.params.G, this.sim.params.softening) : null;
     this.props.show(sel, {
+      analysis: this.analysis,
       following: this.followId !== null && this.followId === this.selectedId,
       isInitial: sel ? this.sim.isInitialBody(sel.id) : true,
       time: this.sim.time,
@@ -924,7 +980,7 @@ export class App {
   private updateHud(): void {
     const cell = this.scene.grid.cellSize;
     setText(this.hud.grid, this.settings.showGrid ? `Grid cell ${formatNumber(cell, 2)} m` : '');
-    setText(this.hud.mode, `${this.scene.camera.isOrtho ? 'Orthographic' : 'Perspective'}' · Relativity on'${this.settings.gravitationalWaves ? ' · Gravitational waves on' : ''}`);
+    setText(this.hud.mode, `${this.scene.camera.isOrtho ? 'Orthographic' : 'Perspective'} · Relativity on${this.settings.gravitationalWaves ? ' · Gravitational waves on' : ''}`);
     const f = this.followId ? this.sim.getBody(this.followId) : null;
     this.hud.follow.hidden = !f;
     if (f) setText(this.hud.follow.querySelector('span')!, `Following ${f.name}`);
@@ -941,6 +997,48 @@ export class App {
         }),
       );
     }
+  }
+
+  /** Signature of everything a prediction depends on, apart from time (bodies, their states, physics). */
+  private predictionSignature(): string {
+    const p = this.sim.params;
+    // while paused the state only changes by edits: include it; while running, predictions restart periodically
+    const state = (b: { position: { x: number; y: number; z: number }; velocity: { x: number; y: number; z: number } }) =>
+      this.sim.running ? '' : `${b.position.x},${b.position.y},${b.position.z},${b.velocity.x},${b.velocity.y},${b.velocity.z}`;
+    return `${this.sim.bodies.map((b) => `${b.id}:${b.mass}:${state(b)}`).join(',')}|${p.dt}|${p.integrator}|${p.collisionMode}|${this.settings.predictionDuration}|${this.settings.predictionSamples}`;
+  }
+
+  /** Predicted paths, the selected body's orbit and Lagrange points, and the potential surface. */
+  private updateOverlays(realDt: number): void {
+    const s = this.settings, sim = this.sim, cam = this.scene.camera, vh = this.scene.height;
+    const rs = this.bodyRenderer.renderState;
+    if (s.showPredictions && sim.bodies.length > 0) {
+      // restart when the system changed, or every few seconds while running (the future moves on)
+      const sig = this.predictionSignature();
+      this.predictionAge += realDt;
+      if (sig !== this.predictionSig || (sim.running && this.predictor.done && this.predictionAge > 3)) {
+        this.predictionSig = sig;
+        this.predictionAge = 0;
+        this.predictor.start(sim, { duration: s.predictionDuration, samples: s.predictionSamples });
+      }
+      if (!this.predictor.done) this.predictor.advance(sim.running ? 3 : 6);
+      this.orbitOverlay.updatePredictions(this.predictor.results, sim.bodies);
+    } else {
+      this.predictionSig = '';
+      this.orbitOverlay.updatePredictions(null, sim.bodies);
+    }
+    const sel = this.selectedId ? sim.getBody(this.selectedId) ?? null : null;
+    this.orbitOverlay.updateSelected(sel, sel ? this.analysis : null, rs, cam, vh, s.showOrbit, s.showLagrange);
+    this.potentialAccum -= realDt;
+    if (s.showPotential && sim.bodies.length > 0) {
+      if (this.potentialAccum <= 0) {
+        this.potentialAccum = sim.running ? 0.2 : 0.5;
+        const t = cam.target;
+        const extent = Math.max(cam.distance * 0.9, 1);
+        const G = sim.params.G, soft = sim.params.softening, bodies = sim.bodies;
+        this.potential.update(true, t, extent, (x, y, z) => potentialAtPoint({ x, y, z }, bodies, G, soft));
+      }
+    } else this.potential.update(false, cam.target, 1, () => 0);
   }
 
   private frame = (now: number): void => {
@@ -966,6 +1064,7 @@ export class App {
     this.trails.update(sim.bodies, this.bodyRenderer.renderState, s.showTrajectories);
     this.vectors.update(sim.bodies, this.bodyRenderer.renderState, s, cam.distance);
     this.placement.update(cam, vh, s.minBodyPixels);
+    this.updateOverlays(realDt);
     this.gwWaves.update(sim.time + sim.interpolationAlpha * sim.params.dt, this.waveSource(), s.gravitationalWaves);
     // black holes bend the light passing them: lens the view with their (interpolated) positions
     const lenses: Lens[] = [];
@@ -1005,6 +1104,7 @@ export class App {
         });
       }
       this.refreshPanels();
+      if (s.showCollisionLog) this.collisionPanel.update(sim.collisionLog);
       this.refreshBodyNav();
       this.updateHud();
       this.emptyHint.hidden = sim.bodies.length > 0 || this.creation.isOpen;
@@ -1016,7 +1116,19 @@ export class App {
       if (this.statsAccum <= 0) {
         this.statsAccum = 0.25;
         sim.ensureAccelerations();
-        this.stats.update(computeStatistics(sim.bodies, sim.params.G, sim.params.softening), sim.params.dt, sim.params.relativity || sim.params.gravitationalWaves);
+        this.stats.update(
+          computeStatistics(sim.bodies, sim.params.G, sim.params.softening),
+          {
+            time: sim.time,
+            rate: s.timeRate * s.speedMultiplier,
+            dt: sim.params.dt,
+            substeps: sim.lastSubsteps,
+            maxSubsteps: sim.params.maxSubsteps,
+            integrator: INTEGRATOR_SHORT_LABELS[sim.params.integrator],
+            collisions: sim.collisionLog.length,
+          },
+          sim.params.relativity || sim.params.gravitationalWaves,
+        );
       }
     }
     this.autosaveAccum += realDt;

@@ -1,5 +1,7 @@
 import { BODY_TYPES, type BodyDefinition } from '../objects/CelestialBody';
 import { COLLISION_MODES } from '../physics/CollisionSystem';
+import { INTEGRATORS } from '../physics/Integrator';
+import { SUBSTEP_LIMITS } from '../physics/Simulation';
 import { DEFAULT_SETTINGS, type Settings } from '../settings';
 import type { Vec3 } from '../physics/vector';
 
@@ -139,6 +141,10 @@ function settingsOf(v: unknown): Settings {
       fail('settings.collisionMode', 'unknown collision mode');
     s.collisionMode = o.collisionMode as Settings['collisionMode'];
   }
+  if (o.integrator !== undefined) {
+    if (typeof o.integrator !== 'string' || !(INTEGRATORS as string[]).includes(o.integrator)) fail('settings.integrator', 'unknown integrator');
+    s.integrator = o.integrator as Settings['integrator'];
+  }
   if (o.vectorScaleMode !== undefined) {
     if (o.vectorScaleMode !== 'auto' && o.vectorScaleMode !== 'fixed') fail('settings.vectorScaleMode', 'must be auto or fixed');
     s.vectorScaleMode = o.vectorScaleMode;
@@ -152,6 +158,11 @@ function settingsOf(v: unknown): Settings {
   s.trailMaxPoints = Math.round(s.trailMaxPoints);
   if (!(s.minBodyPixels >= 0 && s.minBodyPixels <= 100)) fail('settings.minBodyPixels', 'must be between 0 and 100');
   if (!(s.zoomSensitivity >= 0.05 && s.zoomSensitivity <= 3)) fail('settings.zoomSensitivity', 'must be between 0.05 and 3');
+  if (!(s.substepEta >= SUBSTEP_LIMITS.etaMin && s.substepEta <= SUBSTEP_LIMITS.etaMax)) fail('settings.substepEta', `must be between ${SUBSTEP_LIMITS.etaMin} and ${SUBSTEP_LIMITS.etaMax}`);
+  if (!(s.maxSubsteps >= 1 && s.maxSubsteps <= SUBSTEP_LIMITS.maxSubstepsMax)) fail('settings.maxSubsteps', `must be between 1 and ${SUBSTEP_LIMITS.maxSubstepsMax}`);
+  if (!(s.predictionDuration > 0)) fail('settings.predictionDuration', 'must be positive');
+  if (!(s.predictionSamples >= 10 && s.predictionSamples <= 10000)) fail('settings.predictionSamples', 'must be between 10 and 10000');
+  s.predictionSamples = Math.round(s.predictionSamples);
   for (const k of ['vectorAutoScale', 'velocityScale', 'accelerationScale', 'forceScale'] as const)
     if (!(s[k] > 0)) fail(`settings.${k}`, 'must be positive');
   return s;
