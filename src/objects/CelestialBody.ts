@@ -46,6 +46,11 @@ export interface BodyDefinition {
    * TidalDisruption.ts), and are not disrupted again.
    */
   stream?: string;
+  /**
+   * The surviving core of a partial tidal disruption: it belongs to the stream (no gravity or collisions with
+   * its own debris) but, unlike the debris parcels, it can be stripped again on a later passage.
+   */
+  remnant?: boolean;
 }
 
 /** Default Bond albedo by type (Earth 0.306, the Moon 0.11; stars and black holes absorb). */
@@ -124,6 +129,8 @@ export class CelestialBody {
   albedo: number;
   /** Tidal debris stream this body is a parcel of (see BodyDefinition.stream). */
   stream: string | undefined;
+  /** Surviving core of a partial tidal disruption (see BodyDefinition.remnant). */
+  remnant = false;
 
   constructor(def: BodyDefinition) {
     this.id = def.id;
@@ -144,6 +151,7 @@ export class CelestialBody {
     this.trailVisible = def.trailVisible ?? true;
     this.linkId = def.type === 'wormhole' ? def.linkId : undefined;
     this.stream = def.type !== 'wormhole' && def.type !== 'blackhole' && def.stream ? def.stream : undefined;
+    this.remnant = this.stream !== undefined && def.remnant === true;
   }
 
   get density(): number {
@@ -245,6 +253,7 @@ export class CelestialBody {
       ...(spinOf(this.angularVelocity) > 0 ? { angularVelocity: cloneVec(this.angularVelocity) } : {}),
       ...(this.albedo !== DEFAULT_ALBEDO[this.type] ? { albedo: this.albedo } : {}),
       ...(this.stream ? { stream: this.stream } : {}),
+      ...(this.remnant ? { remnant: true } : {}),
     };
   }
 }

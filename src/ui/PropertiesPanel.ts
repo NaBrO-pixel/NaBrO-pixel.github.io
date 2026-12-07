@@ -1,4 +1,4 @@
-import { canBeDisrupted, tidalDisruptionDistance } from '../physics/TidalDisruption';
+import { betaFullOf, betaMinOf, canBeDisrupted, strippedFraction, structureWeight, tidalRadius } from '../physics/TidalDisruption';
 import { PHOTON_SPHERE, shadowRadius } from '../physics/LightBending';
 import { BODY_TYPES, BODY_TYPE_LABELS, densityOf, radiusFromVolume, type BodyType, type CelestialBody } from '../objects/CelestialBody';
 import type { BodyPatch } from '../physics/Simulation';
@@ -72,8 +72,9 @@ const TOOLTIPS: Record<string, string> = {
   peri: 'Closest and farthest distances from the primary’s centre',
   energy: 'Kinetic plus potential energy per kilogram of the relative orbit: negative means bound',
   roche: 'Distance inside which the primary’s tides would pull the body apart (fluid and rigid estimates)',
-  disrupt: 'Simulated: inside R(2M/m)^⅓ the tidal pull across the body exceeds its surface gravity and it is torn into a debris stream',
-  stream: 'Parcels of a disrupted body move ballistically: they neither attract nor collide with each other',
+  disrupt: 'Where the primary’s mean density inside the orbit equals the body’s density. Tidal disruption is simulated',
+  tbeta: 'Predicted from the two-body orbit: mass lost at this periapsis from hydrodynamic simulations of polytropes (Guillochon & Ramirez-Ruiz 2013): γ = 5/3 for low-mass stars and non-stellar bodies, 4/3 for Sun-like and heavier stars',
+  stream: 'Parcels of a disrupted body move ballistically: they neither attract nor collide with each other, nor with the surviving core of a partial disruption (frozen-in approximation)',
   tidalAcc: 'Difference in the primary’s pull across the body’s radius',
   bulge: 'Height of the equilibrium tide raised by the primary, for a fluid body (estimate)',
   lock: 'Time for tides to slow the rotation to synchronous (Gladman et al. 1996; assumed Q = 100, k₂ = 0.3). An order-of-magnitude estimate',
@@ -258,7 +259,8 @@ export class PropertiesPanel {
             section('Tides', [
               ['roche', 'Roche limit fluid / rigid'],
               ['rocheRatio', 'Distance / fluid Roche limit'],
-              ['disrupt', 'Tidal disruption distance'],
+              ['disrupt', 'Tidal radius r_t = R(M/m)^⅓'],
+              ['tbeta', 'Penetration β = r_t / periapsis'],
               ['stream', 'Tidal debris'],
               ['tidalAcc', 'Tidal acceleration 2GMR/d³'],
               ['bulge', 'Tidal bulge (fluid, h₂ = 5/2)'],
@@ -331,14 +333,14 @@ export class PropertiesPanel {
     if (!b || this.editing) return;
     const r = this.rows;
     const t = (k: string, s: string) => r[k] && setText(r[k].value, s);
-    t('stream', b.stream ? 'a parcel of a tidally disrupted body (ballistic)' : 'no');
+    t('stream', b.remnant ? 'the surviving core of a partial tidal disruption' : b.stream ? 'a parcel of a tidally disrupted body (ballistic)' : 'no');
     t('mass', `${formatNumber(b.mass, 5)} kg`);
     t('volume', `${formatNumber(b.volume, 5)} m³`);
     t('density', `${formatNumber(b.density, 5)} kg/m³`);
     t('radius', `${formatNumber(b.radius, 5)} m`);
     t('g', `${formatNumber(b.surfaceGravity, 5)} m/s²`);
     t('vesc', `${formatNumber(b.escapeVelocity, 5)} m/s`);
-    t('lum', `${formatNumber(b.luminosity, 4)} W (${formatNumber(b.luminosity / SUN_LUMINOSITY, 4)} L☉)`);
+    t('lum', `${formatNumber(b.luminosity, 4)} W (${formatNumber(b.luminosity / SUN_LUMINOSITY, 4)} L☉)${b.remnant ? ' · a stripped core is out of equilibrium: rough guess' : ''}`);
     t('teff', `${formatNumber(b.effectiveTemperature, 4)} K`);
     t('albedo', formatNumber(b.albedo, 3));
     const an = ctx.analysis ?? null;
@@ -374,8 +376,17 @@ export class PropertiesPanel {
       const roche = rocheLimit(P.radius, P.density, b.density);
       t('roche', `${formatNumber(roche.fluid, 4)} / ${formatNumber(roche.rigid, 4)} m`);
       t('rocheRatio', `${formatNumber(o.r / roche.fluid, 4)}${o.r < roche.fluid ? ' ⚠ inside: a fluid body would slowly lose mass here' : ''}`);
-      const dd = tidalDisruptionDistance(b.radius, b.mass, P.mass);
-      t('disrupt', !canBeDisrupted(b) ? (b.stream ? '— (already debris)' : '— (held together by material strength)') : dd <= b.radius + P.radius ? '— (it would hit the primary first)' : `${formatNumber(dd, 4)} m (now ${formatNumber(o.r / dd, 3)} ×)${ctx.tidalDisruption ? '' : ' — off in Settings'}`);
+      const rt = tidalRadius(b.radius, b.mass, P.mass);
+      const w4 = structureWeight(b);
+      const model = w4 <= 0 ? 'γ = 5/3' : w4 >= 1 ? 'γ = 4/3' : 'γ between 5/3 and 4/3';
+      t('disrupt', !canBeDisrupted(b) ? (b.stream ? '— (debris)' : '— (held together by material strength)') : rt <= P.radius ? '— (inside the primary or its horizon)' : `${formatNumber(rt, 4)} m (now ${formatNumber(o.r / rt, 3)} r_t)`);
+      if (!canBeDisrupted(b) || rt <= P.radius) t('tbeta', '—');
+      else {
+        const beta = o.q > 0 ? rt / o.q : Infinity;
+        const f = strippedFraction(b, beta);
+        const outcome = o.q <= b.radius + P.radius ? 'collision course' : f >= 1 ? 'complete disruption at periapsis' : f > 0 ? `partial disruption: ~${formatNumber(100 * f, 3)} % stripped` : `safe (stripping from β ${formatNumber(betaMinOf(b), 2)}, complete from ${formatNumber(betaFullOf(b), 3)})`;
+        t('tbeta', `${formatNumber(beta, 3)} — ${outcome} [${model}]${ctx.tidalDisruption ? '' : ' (off in Settings)'}`);
+      }
       t('tidalAcc', `${formatNumber(tidalAcceleration(P.mass, b.radius, o.r), 4)} m/s²`);
       t('bulge', `${formatNumber(tidalBulgeHeight(P.mass, b.mass, b.radius, o.r), 4)} m`);
       const lockT = Number.isFinite(o.a) && o.a > 0 ? tidalLockingTime(w, o.a, b.mass, b.radius, P.mass) : Infinity;
@@ -387,7 +398,7 @@ export class PropertiesPanel {
       t('L45', `60° ahead / behind, ${L.trojanStable ? 'stable' : 'unstable (m₂/m₁ too large)'}`);
     } else {
       t('primary', 'nothing: the dominant body here');
-      for (const k of ['class', 'approx', 'a', 'e', 'i', 'raan', 'argp', 'M', 'peri', 'period', 'energy', 'roche', 'rocheRatio', 'disrupt', 'tidalAcc', 'bulge', 'lock', 'L1', 'L3', 'L45']) t(k, '—');
+      for (const k of ['class', 'approx', 'a', 'e', 'i', 'raan', 'argp', 'M', 'peri', 'period', 'energy', 'roche', 'rocheRatio', 'disrupt', 'tbeta', 'tidalAcc', 'bulge', 'lock', 'L1', 'L3', 'L45']) t(k, '—');
     }
     if (b.isBlackHole) {
       const chi = b.spinMagnitude;

@@ -69,6 +69,15 @@ export class CollisionLogPanel {
       row('Kinetic energy before', `${formatNumber(b.kineticEnergy, 5)} J`),
       row('Kinetic energy after', `${formatNumber(a.kineticEnergy, 5)} J`),
       row('Converted to heat', `${formatNumber(-dKE, 4)} J (${formatNumber(b.kineticEnergy > 0 ? (-100 * dKE) / b.kineticEnergy : 0, 3)} %)`, 'Kinetic energy removed by the collision'),
+      ...(r.tidal
+        ? [
+            row('Penetration β = r_t/r_p', formatNumber(r.tidal.beta, 4), 'How deep the orbit dips inside the tidal radius R(M/m)^⅓'),
+            row('Mass stripped', `${formatNumber(100 * r.tidal.fraction, 4)} %`, 'From hydrodynamic simulations (Guillochon & Ramirez-Ruiz 2013); 100 % = complete disruption'),
+            row('Debris bound', `${formatNumber(100 * r.tidal.boundFraction, 3)} %`),
+            row('First debris returns', Number.isFinite(r.tidal.fallbackTime) ? `${formatNumber(r.tidal.fallbackTime / 86400, 4)} d` : '— (none bound)', 'Estimate: Kepler period of the most bound debris'),
+            row('Peak fallback rate', `${formatNumber(r.tidal.peakFallbackRate, 3)} kg/s${r.tidal.eddingtonRatio !== null ? ` (${formatNumber(r.tidal.eddingtonRatio, 3)} × Eddington)` : ''}`, 'Estimate for a flat distribution of debris energies; it then fades as t^−5/3'),
+          ]
+        : []),
       row('Angular momentum change', `${formatNumber(dL / lScale, 2)} (relative)`, 'Orbital plus spin angular momentum about the origin; conserved by merges and fragmentation'),
     );
   }

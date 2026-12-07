@@ -36,3 +36,10 @@ export const DAY = 86400;
 
 /** Moment-of-inertia factor I/(MR²) of a uniform sphere: every non-black-hole body is modelled as one. */
 export const UNIFORM_SPHERE_INERTIA = 0.4;
+
+/** Proton mass (CODATA 2018), kg. */
+export const PROTON_MASS = 1.67262192369e-27;
+/** Thomson cross-section of the electron (CODATA 2018), m². */
+export const THOMSON_CROSS_SECTION = 6.6524587321e-29;
+/** Radiative efficiency assumed for accretion onto a black hole (≈ 0.06–0.42 from non-spinning to maximally spinning). */
+export const ACCRETION_EFFICIENCY = 0.1;

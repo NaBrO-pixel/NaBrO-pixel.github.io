@@ -6,7 +6,7 @@ import { integrate, type IntegratorKind } from './Integrator';
 import { kerrRingdown, mergerRemnant } from './Kerr';
 import { CollisionSystem, DEFAULT_COLLISION_MODE, closestApproachSq, type CollisionMode, type CollisionRecord, type FragmentationEvent, type MergeEvent } from './CollisionSystem';
 import { cloneVec, isFiniteVec, type Vec3 } from './vector';
-import { disrupt, tidalEncounter, type TidalDisruptionEvent } from './TidalDisruption';
+import { betaMinOf, disrupt, tidalEncounter, tidalRadius, type TidalDisruptionEvent } from './TidalDisruption';
 import { createId } from '../objects/BodyFactory';
 
 export interface Ringdown {
@@ -51,8 +51,9 @@ export interface SimulationParams {
   /** Upper limit on substeps per step (rounded down to a power of two), so one step can never stall the app. */
   maxSubsteps: number;
   /**
-   * Tidal disruption (TidalDisruption.ts): a body closer than R(2M/m)^{1/3} to a heavier one is torn into a
-   * ballistic debris stream. Independent of the collision mode.
+   * Tidal disruption (TidalDisruption.ts): a body whose orbit dips inside the tidal radius R(M/m)^{1/3} of a
+   * heavier one is partly stripped or torn completely into a ballistic debris stream, by its penetration
+   * factor β. Independent of the collision mode.
    */
   tidalDisruption: boolean;
 }
@@ -275,6 +276,7 @@ export class Simulation {
     this.accumulator = 0;
     this.running = false;
     this.collisions.reset();
+    this.tidalPassages.clear();
     this.accDirty = true;
     this.ensureAccelerations();
   }
@@ -288,6 +290,7 @@ export class Simulation {
     this.accumulator = 0;
     this.running = false;
     this.collisions.reset();
+    this.tidalPassages.clear();
     this.accDirty = true;
     this.resetGw();
   }
@@ -556,27 +559,41 @@ export class Simulation {
 
 
   /**
-   * Tidal disruption after each substep: every body inside the disruption distance of a heavier body is
-   * replaced by its debris stream (TidalDisruption.ts). Returns true if anything was disrupted.
+   * Tidal disruption after each substep (TidalDisruption.ts): every body at the moment of stripping on a
+   * passage not yet handled loses its debris; a completely disrupted body is replaced by its stream, a partly
+   * disrupted one stays as the smaller core. Returns true if anything was disrupted.
    */
   private processTides(time: number): boolean {
+    // forget passages that are over (the pair has left the zone where stripping begins, or a body is gone)
+    for (const [key, p] of this.tidalPassages) {
+      if (!this.bodies.includes(p.b) || !this.bodies.includes(p.o)) {
+        this.tidalPassages.delete(key);
+        continue;
+      }
+      const d = Math.hypot(p.b.position.x - p.o.position.x, p.b.position.y - p.o.position.y, p.b.position.z - p.o.position.z);
+      if (d > (1.05 * tidalRadius(p.b.radius, p.b.mass, p.o.mass)) / betaMinOf(p.b)) this.tidalPassages.delete(key);
+    }
+    const handled = (b: CelestialBody, o: CelestialBody) => this.tidalPassages.has(`${b.id}|${o.id}`);
     let events: TidalDisruptionEvent[] | null = null;
     for (const b of this.bodies) {
-      const enc = tidalEncounter(b, this.bodies);
+      const enc = tidalEncounter(b, this.bodies, handled, this.params.G);
       if (!enc) continue;
-      // a perturber disrupted in this pass is still there as debris; skip bodies already handled
+      // one event per body and per perturber in a pass
       if (events?.some((e) => e.body === enc.perturber || e.body === b)) continue;
       (events ??= []).push(disrupt(enc, this.params.G, createId, undefined, this.params.relativity ? C_LIGHT : undefined));
     }
     if (!events) return false;
-    const gone = new Set(events.map((e) => e.body));
     const next: CelestialBody[] = [];
     for (const b of this.bodies) {
-      if (!gone.has(b)) {
-        next.push(b);
-        continue;
+      const e = events.find((x) => x.body === b);
+      if (!e) next.push(b);
+      else {
+        if (e.remnant) {
+          next.push(e.remnant);
+          this.tidalPassages.set(`${b.id}|${e.perturber.id}`, { b, o: e.perturber });
+        }
+        next.push(...e.parcels);
       }
-      next.push(...events.find((e) => e.body === b)!.parcels);
     }
     this.bodies = next;
     for (const e of events) {
@@ -588,6 +605,9 @@ export class Simulation {
     if (this.collisionLog.length > COLLISION_LOG_SIZE) this.collisionLog.splice(0, this.collisionLog.length - COLLISION_LOG_SIZE);
     return true;
   }
+
+  /** Body–perturber pairs whose current passage has already stripped the body (a remnant survives it). */
+  private tidalPassages = new Map<string, { b: CelestialBody; o: CelestialBody }>();
 
   /**
    * Wormhole transport. A body whose centre passes within a mouth's throat radius during the last

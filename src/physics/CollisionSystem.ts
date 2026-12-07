@@ -89,6 +89,8 @@ export interface CollisionRecord {
   normal: Vec3;
   before: CollisionBudget;
   after: CollisionBudget;
+  /** Tidal disruptions: penetration factor, mass fraction stripped and bound, and flare estimates. */
+  tidal?: { beta: number; fraction: number; boundFraction: number; fallbackTime: number; peakFallbackRate: number; eddingtonRatio: number | null };
 }
 
 export function budgetOf(items: readonly { body: CelestialBody; position: Vec3 }[]): CollisionBudget {

@@ -166,19 +166,37 @@ export const EXAMPLES: Example[] = [
   {
     name: 'Tidal disruption event',
     description:
-      'A Sun-like star on a parabolic orbit passes a 100 000-solar-mass black hole, inside its tidal disruption distance R(2M/m)^⅓ ≈ 0.27 AU. The black hole’s tides tear it into a stream of debris: about half is bound and swings back on long eccentric orbits, half escapes. (The star moves at about 0.1 c, where the first relativistic correction is still accurate.)',
+      'A Sun-like star on a parabolic orbit dives to half the tidal radius r_t = R(M/m)^⅓ ≈ 0.22 AU of a 100 000-solar-mass black hole (penetration factor β = 2, past the β ≈ 1.85 at which a Sun-like star is destroyed completely). The tides tear it into a stream of debris: about half is bound and swings back on long eccentric orbits, the first after about 13 days, half escapes. (The star moves at about 0.1 c, where the first relativistic correction is still accurate.)',
     build: () => {
       const M = 1e5 * SUN.mass;
       const R = Math.cbrt((3 * SUN.volume) / (4 * Math.PI));
-      const rt = R * Math.cbrt((2 * M) / SUN.mass);
-      // parabola with periapsis q = 0.7 r_t, starting 8 r_t out on the way in
-      const q = 0.7 * rt, r0 = 8 * rt, mu = G * (M + SUN.mass);
+      const rt = R * Math.cbrt(M / SUN.mass);
+      // parabola with periapsis q = r_t/2, starting 8 r_t out on the way in
+      const q = rt / 2, r0 = 8 * rt, mu = G * (M + SUN.mass);
       const nu = -Math.acos((2 * q) / r0 - 1), k = Math.sqrt(mu / (2 * q));
       const defs = [
         body('Black hole (10⁵ M☉)', 'blackhole', '#ff9a3c', M, blackHoleVolume(M), [0, 0, 0], [0, 0, 0]),
         body('Sun-like star', 'star', '#ffd27a', SUN.mass, SUN.volume, [r0 * Math.cos(nu), r0 * Math.sin(nu), 0], [-k * Math.sin(nu), k * (1 + Math.cos(nu)), 0]),
       ];
       return build('Tidal disruption event', zeroMomentum(defs), { timestep: 30, timeRate: 86400 / 4, relativity: true, trailMaxPoints: 6000, collisionMode: 'merge' });
+    },
+  },
+  {
+    name: 'Repeating partial tidal disruption',
+    description:
+      'A Sun-like star on a tight eccentric orbit (period about 1.5 days) about a 100 000-solar-mass black hole dips to β ≈ 1.3 at every periapsis: too shallow to destroy it at once (a Sun-like star needs β ≈ 1.85). The first passage strips about a third of its mass into two debris tails, one ahead of the star and one behind, all still bound to the hole. The lighter core is less centrally concentrated, so the next passage strips two thirds of what is left, and the third destroys it. Mass loss follows the Guillochon & Ramirez-Ruiz (2013) fits; relativity turns the orbit about 6° a lap.',
+    build: () => {
+      const M = 1e5 * SUN.mass;
+      const R = Math.cbrt((3 * SUN.volume) / (4 * Math.PI));
+      const rt = R * Math.cbrt(M / SUN.mass);
+      // periapsis r_t/1.3, apoapsis 10 r_t, starting at apoapsis
+      const q = rt / 1.3, Q = 10 * rt, a = (q + Q) / 2, mu = G * (M + SUN.mass);
+      const vQ = Math.sqrt(mu * (2 / Q - 1 / a));
+      const defs = [
+        body('Black hole (10⁵ M☉)', 'blackhole', '#ff9a3c', M, blackHoleVolume(M), [0, 0, 0], [0, 0, 0]),
+        body('Sun-like star', 'star', '#ffd27a', SUN.mass, SUN.volume, [Q, 0, 0], [0, vQ, 0]),
+      ];
+      return build('Repeating partial tidal disruption', zeroMomentum(defs), { timestep: 20, timeRate: 3600 * 3, relativity: true, trailMaxPoints: 6000, collisionMode: 'merge' });
     },
   },
   {
@@ -218,7 +236,7 @@ export const EXAMPLES: Example[] = [
         const inc = (incDeg * Math.PI) / 180;
         const c = Math.cos(phase), sn = Math.sin(phase);
         // position in the XY plane at angle `phase`, velocity tilted about the position vector by `inc`
-        // white dwarf: 0.6 M☉, radius 7000 km (inside the tidal disruption distance only within the horizon)
+        // white dwarf: 0.6 M☉, radius 7000 km (its tidal radius lies inside the horizon)
         return body(name, 'custom', color, 0.6 * SUN.mass, (4 / 3) * Math.PI * 7e6 ** 3, [r * c, r * sn, 0], [-v * sn * Math.cos(inc), v * c * Math.cos(inc), v * Math.sin(inc)]);
       };
       const bh = { ...body('Kerr black hole (χ = 0.95)', 'blackhole', '#ffb35c', M, blackHoleVolume(M, chi), [0, 0, 0], [0, 0, 0]), spin: { x: 0, y: 0, z: chi } };

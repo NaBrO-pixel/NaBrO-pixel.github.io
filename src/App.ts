@@ -15,7 +15,7 @@ import type { ViewPreset } from './rendering/CameraController';
 import { PlacementController } from './rendering/PlacementController';
 import { SceneManager } from './rendering/SceneManager';
 import type { Lens } from './rendering/LensingPass';
-import { C_LIGHT, G, SUN_MASS } from './physics/constants';
+import { C_LIGHT, G, SUN_MASS, YEAR } from './physics/constants';
 import { TrajectoryRenderer } from './rendering/TrajectoryRenderer';
 import { VectorRenderer, VECTOR_COLORS } from './rendering/VectorRenderer';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
@@ -147,13 +147,22 @@ export class App {
       this.changed = true;
     };
     this.sim.onTidalDisruption = (e) => {
-      this.trails.remove(e.body.id);
-      const first = e.parcels[Math.floor(e.parcels.length / 2)];
-      if (this.selectedId === e.body.id) this.selectedId = first.id;
-      if (this.followId === e.body.id) this.followId = first.id;
+      if (!e.remnant) {
+        this.trails.remove(e.body.id);
+        const mid = e.parcels[Math.floor(e.parcels.length / 2)];
+        if (this.selectedId === e.body.id) this.selectedId = mid.id;
+        if (this.followId === e.body.id) this.followId = mid.id;
+      }
       const bound = e.boundFraction;
-      const fate = bound > 0.99 ? `all of it stays bound to ${e.perturber.name}` : bound < 0.01 ? `none of it is bound to ${e.perturber.name}` : `${formatNumber(100 * bound, 3)} % of the debris is bound to ${e.perturber.name} and will fall back, the rest escapes`;
-      toast(`${e.body.name} was torn apart by the tides of ${e.perturber.name} at ${formatNumber(e.distance, 3)} m (disruption distance ${formatNumber(e.limit, 3)} m): ${fate}.`, 'info', 8000);
+      const who = e.perturber.name;
+      const fate = bound > 0.99 ? `all the debris stays bound to ${who}` : bound < 0.01 ? `none of the debris is bound to ${who}` : `${formatNumber(100 * bound, 3)} % of the debris is bound to ${who}, the rest escapes`;
+      const what = e.remnant
+        ? `${e.body.name} was partly torn apart by the tides of ${who} (β = ${formatNumber(e.beta, 3)}): it lost ${formatNumber(100 * e.fraction, 3)} % of its mass and its core survives`
+        : `${e.body.name} was torn apart by the tides of ${who} (β = ${formatNumber(e.beta, 3)})`;
+      const flare = Number.isFinite(e.fallbackTime) && e.fallbackTime > 0
+        ? ` The first debris falls back after ~${formatNumber(e.fallbackTime / 86400, 3)} days; fallback then peaks at ~${formatNumber(e.peakFallbackRate * YEAR / SUN_MASS, 3)} M☉/yr${e.eddingtonRatio !== null ? ` (${formatNumber(e.eddingtonRatio, 3)} × Eddington)` : ''} and fades as t^−5/3 (estimates).`
+        : '';
+      toast(`${what}; ${fate}.${flare}`, 'info', 9000);
       this.changed = true;
     };
     this.sim.onTeleport = (e) => {

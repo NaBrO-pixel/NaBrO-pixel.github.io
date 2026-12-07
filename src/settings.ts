@@ -17,7 +17,7 @@ export interface Settings {
   relativity: boolean;
   /** Gravitational radiation reaction: binaries lose energy to gravitational waves. */
   gravitationalWaves: boolean;
-  /** Bodies passing within R(2M/m)^{1/3} of a heavier body are torn into a debris stream. */
+  /** Bodies passing inside the tidal radius R(M/m)^{1/3} of a heavier body are stripped, partly or completely, into debris. */
   tidalDisruption: boolean;
   /** Integration scheme. */
   integrator: IntegratorKind;

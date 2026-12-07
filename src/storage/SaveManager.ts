@@ -88,6 +88,7 @@ function bodyDef(v: unknown, path: string): BodyDefinition {
     ...(type !== 'blackhole' && type !== 'wormhole' && o.angularVelocity !== undefined ? { angularVelocity: vec(o.angularVelocity, `${path}.angularVelocity`) } : {}),
     ...(o.albedo !== undefined ? { albedo: albedoOf(o.albedo, `${path}.albedo`) } : {}),
     ...(type !== 'blackhole' && type !== 'wormhole' && o.stream !== undefined ? { stream: linkIdOf(o.stream, `${path}.stream`) } : {}),
+    ...(type !== 'blackhole' && type !== 'wormhole' && o.stream !== undefined && o.remnant !== undefined ? { remnant: bool(o.remnant, `${path}.remnant`) } : {}),
   };
 }
 
