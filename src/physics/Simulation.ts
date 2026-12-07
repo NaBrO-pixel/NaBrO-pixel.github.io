@@ -26,6 +26,11 @@ export interface SimulationParams {
   dt: number;
   /** Gravitational softening length (m). */
   softening: number;
+  /**
+   * Split a step into 2, 4, … 256 equal substeps when two bodies come so close that Δt is no longer
+   * small compared with their free-fall time (close encounters, plunges). On by default.
+   */
+  adaptiveSubsteps: boolean;
   collisionMode: CollisionMode;
   /** Coefficient of restitution for bounce mode (0..1). */
   restitution: number;
@@ -43,7 +48,16 @@ export const DEFAULT_PARAMS: SimulationParams = {
   restitution: 0.8,
   relativity: false,
   gravitationalWaves: false,
+  adaptiveSubsteps: true,
 };
+
+/**
+ * Accuracy target for adaptive substepping: each substep is at most η times the free-fall time
+ * √(r³/(G(m₁+m₂))) of the closest pair (≈ 200 substeps per orbit at that separation).
+ */
+export const SUBSTEP_ETA = 0.03;
+/** Upper limit on substeps per step (a power of two), so one step can never stall the app. */
+export const MAX_SUBSTEPS = 256;
 
 /** A body that went into one wormhole mouth and came out of the other. */
 export interface TeleportEvent {
@@ -312,15 +326,92 @@ export class Simulation {
    * Advances the simulation by exactly one physics timestep (Velocity Verlet), then handles collisions.
    * Returns false if the step produced non-finite values (the step is undone in that case).
    */
+  /**
+   * Number of equal substeps needed for this step: the smallest power of two k with
+   * Δt/k ≤ η √(r_min³/(G(m_i+m_j))) for every pair, where r_min is the pair's closest approach
+   * during the step if it kept its current relative velocity (so fast approaches are caught
+   * before they happen). 1 when every pair is well resolved, which is the usual case.
+   */
+  substepsFor(dt: number): number {
+    if (!this.params.adaptiveSubsteps) return 1;
+    const b = this.bodies;
+    const n = b.length;
+    const eps2 = this.params.softening ** 2;
+    const k2 = (dt * dt * this.params.G) / (SUBSTEP_ETA * SUBSTEP_ETA);
+    let need = 0; // max over pairs of (Δt / (η τ))²
+    for (let i = 0; i < n; i++) {
+      const bi = b[i];
+      if (bi.isWormhole) continue;
+      for (let j = i + 1; j < n; j++) {
+        const bj = b[j];
+        if (bj.isWormhole) continue;
+        const M = bi.mass + bj.mass;
+        if (!(M > 0)) continue;
+        const rx = bj.position.x - bi.position.x, ry = bj.position.y - bi.position.y, rz = bj.position.z - bi.position.z;
+        const vx = bj.velocity.x - bi.velocity.x, vy = bj.velocity.y - bi.velocity.y, vz = bj.velocity.z - bi.velocity.z;
+        const v2 = vx * vx + vy * vy + vz * vz;
+        const t = v2 > 0 ? Math.min(dt, Math.max(0, -(rx * vx + ry * vy + rz * vz) / v2)) : 0;
+        const cx = rx + vx * t, cy = ry + vy * t, cz = rz + vz * t;
+        const r2 = cx * cx + cy * cy + cz * cz + eps2;
+        if (!(r2 > 0)) return MAX_SUBSTEPS;
+        const q = (k2 * M) / (r2 * Math.sqrt(r2));
+        if (q > need) need = q;
+      }
+    }
+    let k = 1;
+    while (k < MAX_SUBSTEPS && k * k < need) k *= 2;
+    return k;
+  }
+
+  /**
+   * Advances the simulation by one timestep dt: Velocity Verlet (split into substeps during close
+   * encounters, see substepsFor), then collisions and wormhole transport after each substep.
+   * Returns false (and restores the last finite state) if the integration produced non-finite numbers.
+   */
   step(): boolean {
     const { dt, relativity, gravitationalWaves } = this.params;
-    const bodies = this.bodies;
-    if (bodies.length === 0) {
+    if (this.bodies.length === 0) {
       this.time += dt;
       this.stepCount++;
       return true;
     }
     this.ensureAccelerations();
+    // proper time uses the clock rates at the start of the step
+    if (relativity) for (const b of this.bodies) b.properTime += dt * this.clockRateOf(b);
+    if (gravitationalWaves) {
+      // measure (without applying) the power being radiated at the start of the step
+      const gw = addRadiationReaction(this.bodies, this.params.G, C_LIGHT, this.params.softening, false);
+      this.gwPower = gw.power;
+      this.radiatedEnergy += gw.power * dt;
+      this.gwSource = gw.source ? { ...gw.source, a: this.bodies[gw.source.i], b: this.bodies[gw.source.j] } : null;
+    }
+    const substeps = this.substepsFor(dt);
+    this.lastSubsteps = substeps;
+    const h = dt / substeps;
+    // Start-of-step positions, so that rendering interpolates over the whole step. A body whose
+    // path was broken by a bounce or a wormhole gets a new prevPosition object; those are kept.
+    const start = substeps > 1 ? this.bodies.map((b) => ({ b, prev: b.prevPosition, p: cloneVec(b.position) })) : null;
+    for (let s = 0; s < substeps; s++) {
+      if (!this.substep(h, relativity || gravitationalWaves)) return false;
+    }
+    if (start) {
+      for (const { b, prev, p } of start) {
+        if (b.prevPosition === prev && this.bodies.includes(b)) {
+          prev.x = p.x;
+          prev.y = p.y;
+          prev.z = p.z;
+        }
+      }
+    }
+    this.stepCount++;
+    return true;
+  }
+
+  /** Substeps used by the last step (1 unless a close encounter needed more). */
+  lastSubsteps = 1;
+
+  private substep(h: number, velocityDependent: boolean): boolean {
+    const bodies = this.bodies;
     const n = bodies.length;
     if (this.backup.length < n * 9) this.backup = new Float64Array(n * 9);
     const bk = this.backup;
@@ -331,16 +422,7 @@ export class Simulation {
       bk[k + 3] = b.velocity.x; bk[k + 4] = b.velocity.y; bk[k + 5] = b.velocity.z;
       bk[k + 6] = b.acceleration.x; bk[k + 7] = b.acceleration.y; bk[k + 8] = b.acceleration.z;
     }
-    // proper time uses the clock rates at the start of the step
-    if (relativity) for (const b of bodies) b.properTime += dt * this.clockRateOf(b);
-    if (gravitationalWaves) {
-      // measure (without applying) the power being radiated at the start of the step
-      const gw = addRadiationReaction(bodies, this.params.G, C_LIGHT, this.params.softening, false);
-      this.gwPower = gw.power;
-      this.radiatedEnergy += gw.power * dt;
-      this.gwSource = gw.source ? { ...gw.source, a: bodies[gw.source.i], b: bodies[gw.source.j] } : null;
-    }
-    velocityVerletStep(bodies, dt, (bs) => this.computeAcc(bs), relativity || gravitationalWaves);
+    velocityVerletStep(bodies, h, (bs) => this.computeAcc(bs), velocityDependent);
 
     let finite = true;
     for (let i = 0; i < n && finite; i++) {
@@ -362,10 +444,9 @@ export class Simulation {
       return false;
     }
 
-    this.time += dt;
-    this.stepCount++;
+    this.time += h;
 
-    const res = this.collisions.process(this.bodies, this.params.collisionMode, this.params.restitution);
+    const res = this.collisions.process(this.bodies, this.params.collisionMode, this.params.restitution, h);
     if (res.merges.length > 0) {
       this.bodies = res.bodies;
       if (this.params.gravitationalWaves) for (const m of res.merges) this.blackHoleMerger(m);
@@ -379,6 +460,8 @@ export class Simulation {
     return true;
   }
 
+
+
   /**
    * Wormhole transport. A body whose centre passes within a mouth's throat radius during the last
    * step (swept test) leaves the linked mouth: it keeps its velocity relative to the mouth and its
@@ -387,14 +470,18 @@ export class Simulation {
    */
   private processWormholes(): boolean {
     let any = false;
+    // A body goes through at most one mouth per (sub)step: right after the jump its path is a single
+    // point, which the exit mouth's own motion during the step must not sweep over and send back.
+    const moved = new Set<CelestialBody>();
     for (const w of this.bodies) {
       if (!w.isWormhole || !w.linkId) continue;
       const exit = this.getBody(w.linkId);
       if (!exit || !exit.isWormhole) continue;
       const r2 = w.radius * w.radius;
       for (const b of this.bodies) {
-        if (b.isWormhole) continue;
+        if (b.isWormhole || moved.has(b)) continue;
         if (closestApproachSq(w, b) >= r2) continue;
+        moved.add(b);
         // velocity relative to the entry mouth; it is kept relative to the exit mouth
         const rvx = b.velocity.x - w.velocity.x;
         const rvy = b.velocity.y - w.velocity.y;

@@ -150,72 +150,221 @@ export function closestApproachSq(a: CelestialBody, b: CelestialBody): number {
   return cx * cx + cy * cy + cz * cz;
 }
 
+/** Straight-line path of a body during the current step: start (at fraction ts of the step) and end. */
+interface Segment {
+  body: CelestialBody;
+  ts: number;
+  ps: { x: number; y: number; z: number };
+  pe: { x: number; y: number; z: number };
+  alive: boolean;
+}
+
+/** Position on a segment at step fraction t (t ≥ ts). */
+function at(sg: Segment, t: number): { x: number; y: number; z: number } {
+  const span = 1 - sg.ts;
+  const f = span > 0 ? (t - sg.ts) / span : 1;
+  return { x: sg.ps.x + (sg.pe.x - sg.ps.x) * f, y: sg.ps.y + (sg.pe.y - sg.ps.y) * f, z: sg.ps.z + (sg.pe.z - sg.ps.z) * f };
+}
+
 /**
- * Detects overlapping spheres (using their real physical radii) and resolves them according
- * to the collision mode. A pair is processed once when it starts overlapping; it is not processed
- * again until it has separated, preventing repeated handling of the same overlap.
+ * Time of first contact (fraction of the step in [t0, 1]) of two spheres of combined radius R moving
+ * on straight segments, or -1 if they do not touch. Solves |r0 + (r1 − r0)s|² = R² for the smaller
+ * root, in a numerically stable form; contact at the start (already touching) returns t0.
+ */
+export function firstContact(sa: Segment, sb: Segment, R: number): number {
+  const t0 = Math.max(sa.ts, sb.ts);
+  const a0 = at(sa, t0), b0 = at(sb, t0);
+  const r0x = b0.x - a0.x, r0y = b0.y - a0.y, r0z = b0.z - a0.z;
+  const c = r0x * r0x + r0y * r0y + r0z * r0z - R * R;
+  if (c <= 0) return t0;
+  const dx = sb.pe.x - sa.pe.x - r0x, dy = sb.pe.y - sa.pe.y - r0y, dz = sb.pe.z - sa.pe.z - r0z;
+  const A = dx * dx + dy * dy + dz * dz;
+  const B = 2 * (r0x * dx + r0y * dy + r0z * dz);
+  if (!(A > 0) || B >= 0) return -1; // not moving relative to each other, or moving apart
+  const disc = B * B - 4 * A * c;
+  if (disc < 0) return -1; // closest approach is wider than R
+  const q = 0.5 * (-B + Math.sqrt(disc)); // > 0
+  const sRoot = c / q; // smaller root
+  if (!(sRoot >= 0 && sRoot <= 1)) return -1;
+  return t0 + sRoot * (1 - t0);
+}
+
+/** Pushes two overlapping spheres apart along their centre line, mass-weighted so the centre of mass stays put. */
+function separate(a: CelestialBody, b: CelestialBody, n: { x: number; y: number; z: number }): void {
+  const dx = b.position.x - a.position.x, dy = b.position.y - a.position.y, dz = b.position.z - a.position.z;
+  const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+  const R = a.radius + b.radius;
+  if (d >= R) return;
+  // along the actual centre line when it is defined, otherwise along the contact normal
+  const ux = d > 0 ? dx / d : n.x, uy = d > 0 ? dy / d : n.y, uz = d > 0 ? dz / d : n.z;
+  const overlap = (R - d) * (1 + 1e-12) + R * 1e-15;
+  const M = a.mass + b.mass;
+  const sa = overlap * (b.mass / M), sb = overlap * (a.mass / M);
+  a.position.x -= ux * sa; a.position.y -= uy * sa; a.position.z -= uz * sa;
+  b.position.x += ux * sb; b.position.y += uy * sb; b.position.z += uz * sb;
+}
+
+/** Equal and opposite impulse along n removing (1 + e) times the closing speed; returns false if not closing. */
+function impulse(a: CelestialBody, b: CelestialBody, n: { x: number; y: number; z: number }, e: number): boolean {
+  const vn = (a.velocity.x - b.velocity.x) * n.x + (a.velocity.y - b.velocity.y) * n.y + (a.velocity.z - b.velocity.z) * n.z;
+  if (!(vn > 0)) return false;
+  const j = ((1 + e) * vn) / (1 / a.mass + 1 / b.mass);
+  const ja = j / a.mass, jb = j / b.mass;
+  a.velocity.x -= n.x * ja; a.velocity.y -= n.y * ja; a.velocity.z -= n.z * ja;
+  b.velocity.x += n.x * jb; b.velocity.y += n.y * jb; b.velocity.z += n.z * jb;
+  return true;
+}
+
+/**
+ * Continuous (swept) collision detection and response, using the bodies' real physical radii.
+ *
+ * Every body is taken to move in a straight line from `prevPosition` to `position` during the
+ * step. For each pair the time of first contact is found exactly (a quadratic in time), so bodies
+ * cannot tunnel through each other however fast they move or however small they are. Contacts
+ * are then resolved in time order: after a bounce or merge the bodies involved get new paths for
+ * the rest of the step and their pairs are re-tested, so chains of collisions within one step
+ * (A hits B, B then hits C) are handled. Black holes swallow whatever touches the horizon in every
+ * mode; wormhole mouths are skipped (they transport bodies, see Simulation).
+ *
+ * `dt` is the step length: a bounced body moves on with its new velocity for the rest of the step.
  */
 export class CollisionSystem {
+  /** Pairs that were in contact in the previous call: a contact continuing from it is not a new bounce. */
   private overlapping = new Set<string>();
 
   reset(): void {
     this.overlapping.clear();
   }
 
-  process(bodies: CelestialBody[], mode: CollisionMode, restitution: number): CollisionResult {
+  process(bodies: CelestialBody[], mode: CollisionMode, restitution: number, dt = 0): CollisionResult {
     const result: CollisionResult = { bodies, merges: [], bounces: 0, changed: false };
     const anyBlackHole = bodies.some((b) => b.isBlackHole);
     if ((mode === 'pass' && !anyBlackHole) || bodies.length < 2) {
       this.overlapping.clear();
       return result;
     }
-    const n = bodies.length;
-    const stillOverlapping = new Set<string>();
+    const e = Math.min(1, Math.max(0, restitution));
+    const segs: Segment[] = bodies.map((b) => ({ body: b, ts: 0, ps: { ...b.prevPosition }, pe: { ...b.position }, alive: true }));
+    const contacts = new Set<string>();
+    const bouncedThisStep = new Set<string>();
     const removed = new Set<CelestialBody>();
     const created: CelestialBody[] = [];
 
-    for (let i = 0; i < n; i++) {
-      const a = bodies[i];
-      if (removed.has(a)) continue;
-      for (let j = i + 1; j < n; j++) {
-        const b = bodies[j];
-        if (removed.has(b) || removed.has(a)) continue;
-        if (a.isWormhole || b.isWormhole) continue; // mouths transport bodies instead (see Simulation)
-        const dx = b.position.x - a.position.x;
-        const dy = b.position.y - a.position.y;
-        const dz = b.position.z - a.position.z;
-        const rs = a.radius + b.radius;
-        const absorb = a.isBlackHole || b.isBlackHole;
-        if (absorb) {
-          // Event-horizon capture happens in every collision mode. The horizon is tiny, so test the
-          // closest approach during the last step (swept), not just the end positions.
-          if (closestApproachSq(a, b) >= rs * rs) continue;
-        } else {
-          if (mode === 'pass') continue;
-          if (dx * dx + dy * dy + dz * dz >= rs * rs) continue;
+    const relevant = (a: CelestialBody, b: CelestialBody) => {
+      if (a.isWormhole || b.isWormhole) return false;
+      if (a.isBlackHole || b.isBlackHole) return true;
+      return mode !== 'pass';
+    };
+    // candidate contacts: [time, index a, index b]; recomputed only for segments that change
+    let cand: [number, number, number][] = [];
+    const testPair = (i: number, j: number) => {
+      const sa = segs[i], sb = segs[j];
+      if (!sa.alive || !sb.alive || !relevant(sa.body, sb.body)) return;
+      if (bouncedThisStep.has(pairKey(sa.body, sb.body))) return;
+      const t = firstContact(sa, sb, sa.body.radius + sb.body.radius);
+      if (t >= 0) cand.push([t, i, j]);
+    };
+    for (let i = 0; i < segs.length; i++) for (let j = i + 1; j < segs.length; j++) testPair(i, j);
+
+    // Each event removes a pair for the rest of the step or removes bodies, so this terminates;
+    // the cap is a safety net only.
+    let guard = 4 * segs.length * segs.length + 16;
+    while (cand.length > 0 && guard-- > 0) {
+      // earliest contact; ties broken by body order (deterministic)
+      let k = 0;
+      for (let q = 1; q < cand.length; q++) {
+        const c = cand[q], best = cand[k];
+        if (c[0] < best[0] || (c[0] === best[0] && (c[1] < best[1] || (c[1] === best[1] && c[2] < best[2])))) k = q;
+      }
+      const [t, i, j] = cand[k];
+      const sa = segs[i], sb = segs[j];
+      const a = sa.body, b = sb.body;
+      const key = pairKey(a, b);
+      contacts.add(key);
+      const pa = at(sa, t), pb = at(sb, t);
+      let changedIdx: number[];
+      if (a.isBlackHole || b.isBlackHole || mode === 'merge') {
+        const merged = mergeBodies(a, b);
+        // continue the step on the centre-of-mass path (straight, since momentum is conserved)
+        const wa = a.mass / (a.mass + b.mass), wb = 1 - wa;
+        merged.prevPosition = {
+          x: a.prevPosition.x * wa + b.prevPosition.x * wb,
+          y: a.prevPosition.y * wa + b.prevPosition.y * wb,
+          z: a.prevPosition.z * wa + b.prevPosition.z * wb,
+        };
+        removed.add(a);
+        removed.add(b);
+        created.push(merged);
+        result.merges.push({ removed: [a, b], created: merged });
+        result.changed = true;
+        sa.alive = false;
+        sb.alive = false;
+        segs.push({
+          body: merged,
+          ts: t,
+          ps: { x: pa.x * wa + pb.x * wb, y: pa.y * wa + pb.y * wb, z: pa.z * wa + pb.z * wb },
+          pe: { ...merged.position },
+          alive: true,
+        });
+        changedIdx = [segs.length - 1];
+      } else {
+        // bounce at the contact point, along the line of centres at the moment of contact
+        bouncedThisStep.add(key);
+        let nx = pb.x - pa.x, ny = pb.y - pa.y, nz = pb.z - pa.z;
+        let d = Math.sqrt(nx * nx + ny * ny + nz * nz);
+        if (!(d > 0)) {
+          // coincident centres: use the relative velocity, else the x axis
+          nx = a.velocity.x - b.velocity.x; ny = a.velocity.y - b.velocity.y; nz = a.velocity.z - b.velocity.z;
+          d = Math.sqrt(nx * nx + ny * ny + nz * nz);
+          if (!(d > 0)) { nx = 1; ny = 0; nz = 0; d = 1; }
         }
-        const key = pairKey(a, b);
-        if (absorb || mode === 'merge') {
-          const merged = mergeBodies(a, b);
-          removed.add(a);
-          removed.add(b);
-          created.push(merged);
-          result.merges.push({ removed: [a, b], created: merged });
+        const n = { x: nx / d, y: ny / d, z: nz / d };
+        // a contact carried over from the previous step is resting contact: no new bounce, but the
+        // closing velocity is removed (e = 0) so gravity cannot press the spheres into each other
+        const persistent = this.overlapping.has(key) && t === 0;
+        if (impulse(a, b, n, persistent ? 0 : e) && !persistent) result.bounces++;
+        result.changed = true;
+        // rest of the step from the contact point with the new velocities
+        const rest = (1 - t) * dt;
+        for (const [sg, p] of [[sa, pa], [sb, pb]] as const) {
+          const body = sg.body;
+          body.position = { x: p.x + body.velocity.x * rest, y: p.y + body.velocity.y * rest, z: p.z + body.velocity.z * rest };
+          body.prevPosition = { ...p };
+          sg.ts = t;
+          sg.ps = { ...p };
+          sg.pe = { ...body.position };
+        }
+        separate(a, b, n);
+        sa.pe = { ...a.position };
+        sb.pe = { ...b.position };
+        changedIdx = [i, j];
+      }
+      // drop candidates involving the changed or removed bodies and re-test them against the rest
+      const touched = new Set<number>([i, j, ...changedIdx]);
+      cand = cand.filter((c) => !touched.has(c[1]) && !touched.has(c[2]));
+      for (const ci of changedIdx) for (let q = 0; q < segs.length; q++) if (q !== ci) testPair(Math.min(q, ci), Math.max(q, ci));
+    }
+
+    // Final safety pass: no two solid bodies are left interpenetrating in bounce mode.
+    if (mode === 'bounce') {
+      const live = segs.filter((sg) => sg.alive).map((sg) => sg.body);
+      for (let i = 0; i < live.length; i++) {
+        for (let j = i + 1; j < live.length; j++) {
+          const a = live[i], b = live[j];
+          if (a.isWormhole || b.isWormhole || a.isBlackHole || b.isBlackHole) continue;
+          const dx = b.position.x - a.position.x, dy = b.position.y - a.position.y, dz = b.position.z - a.position.z;
+          const R = a.radius + b.radius;
+          if (dx * dx + dy * dy + dz * dz >= R * R) continue;
+          contacts.add(pairKey(a, b));
+          separate(a, b, { x: 1, y: 0, z: 0 });
           result.changed = true;
-          break; // a no longer exists
-        } else {
-          stillOverlapping.add(key);
-          if (this.overlapping.has(key)) continue; // already handled this overlap
-          if (bounceBodies(a, b, restitution)) {
-            result.bounces++;
-            result.changed = true;
-          }
         }
       }
     }
-    this.overlapping = stillOverlapping;
+
+    this.overlapping = contacts;
     if (result.merges.length > 0) {
-      result.bodies = bodies.filter((b) => !removed.has(b)).concat(created);
+      result.bodies = segs.filter((sg) => sg.alive).map((sg) => sg.body);
     }
     return result;
   }

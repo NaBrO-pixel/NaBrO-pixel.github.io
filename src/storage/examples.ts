@@ -208,12 +208,14 @@ export const EXAMPLES: Example[] = [
       const v2 = vc(SUN.mass, r2);
       const throat = 3.351e25; // volume of a 200,000 km throat
       // State at the moment the planet reaches mouth A (t = T): 4 km/s faster than the mouth,
-      // coming from behind along the orbit. Mouth B is on the far side of the Sun.
+      // coming from behind along the orbit, its centre 100,000 km inside the throat (not at the
+      // mouth's centre: two point masses on the same spot would be a gravitational singularity).
+      // Mouth B is on the far side of the Sun.
       const atArrival = [
         body('Sun', 'star', '#ffd27a', SUN.mass, SUN.volume, [0, 0, 0], [0, 0, 0]),
         { ...body('Mouth A', 'wormhole', '#a78bfa', 1e20, throat, [r1, 0, 0], [0, v1, 0]) },
         { ...body('Mouth B', 'wormhole', '#a78bfa', 1e20, throat, [-r2, 0, 0], [0, -v2, 0]) },
-        body('Traveller', 'planet', '#4ade80', 5.972e24, 1.08321e21, [r1, 0, 0], [-500, v1 + 4000, 0]),
+        body('Traveller', 'planet', '#4ade80', 5.972e24, 1.08321e21, [r1, -1e8, 0], [-500, v1 + 4000, 0]),
       ];
       atArrival[1].linkId = atArrival[2].id;
       atArrival[2].linkId = atArrival[1].id;

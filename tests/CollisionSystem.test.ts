@@ -88,17 +88,26 @@ describe('Collision system', () => {
     const b = body(1, { x: 1.5, y: 0, z: 0 }, { x: -1, y: 0, z: 0 }, 4.19);
     const r1 = cs.process([a, b], 'bounce', 1);
     expect(r1.bounces).toBe(1);
+    // Collisions are swept from prevPosition to position, so move bodies the way a step does:
+    // the previous position is where the body was before the move.
+    const place = (x: { a: number; b: number }) => {
+      a.prevPosition = { x: x.a, y: 0, z: 0 };
+      b.prevPosition = { x: x.b, y: 0, z: 0 };
+      a.position = { x: x.a, y: 0, z: 0 };
+      b.position = { x: x.b, y: 0, z: 0 };
+    };
     // force them back into overlap moving toward each other without a separation in between
-    b.position.x = 1.5;
-    a.position.x = 0;
+    place({ a: 0, b: 1.5 });
     a.velocity.x = 1;
     b.velocity.x = -1;
     const r2 = cs.process([a, b], 'bounce', 1);
     expect(r2.bounces).toBe(0);
     // once separated, a fresh contact is processed again
-    b.position.x = 100;
+    place({ a: 0, b: 100 });
     cs.process([a, b], 'bounce', 1);
-    b.position.x = 1.5;
+    place({ a: 0, b: 1.5 });
+    a.velocity.x = 1;
+    b.velocity.x = -1;
     const r3 = cs.process([a, b], 'bounce', 1);
     expect(r3.bounces).toBe(1);
   });

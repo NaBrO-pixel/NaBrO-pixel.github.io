@@ -20,7 +20,14 @@ paid services.
 - **Velocity Verlet** integration with a **fixed timestep and accumulator**, so results do not depend on the frame rate.
 - Configurable timestep Δt and softening length ε. Non-finite values are detected: the bad step is undone and the simulation pauses.
 - Collision modes **Pass through**, **Merge** (conserves mass, volume, momentum and centre of mass) and
-  **Bounce** (impulse with configurable restitution). Collisions use the true radii, and each overlap is handled only once.
+  **Bounce** (impulse with configurable restitution). Collisions use the true physical radii (never the enlarged
+  on-screen size) and are **continuous**: the exact moment of first contact along each body's path through the step is
+  found, so fast or small bodies cannot pass through each other between steps. Contacts within one step are resolved
+  in time order (chains such as A hits B hits C work), a bounce happens at the contact point along the line of centres
+  and the bodies continue from there without overlapping, and each contact is handled once.
+- **Adaptive substepping**: when two bodies come so close that Δt is no longer small compared with their free-fall time
+  √(r³/(G(m₁+m₂))) (close encounters, plunges), the step is split into 2, 4, … up to 256 equal substeps so that each is at
+  most 3 % of it. Well-resolved systems (all the examples in normal running) use one substep, so they are unchanged.
 - **Relativity (optional, Settings → Physics)**: adds the first post-Newtonian (1PN) correction of general relativity,
   a_rel = GM/(c²r³)[(4GM/r − v²)r + 4(r·v)v] for every pair, shared so that total momentum is still conserved. Orbits then
   precess: the tests reproduce Mercury's 43″ per century (42.999″ measured) and ~9° per orbit near a 4-million-solar-mass
@@ -125,6 +132,7 @@ npm run test       # Vitest physics/unit tests
 | `GravityEngine.test.ts` | G, a = Gm/r², 3D components, Newton's third law, softening, coincident bodies |
 | `Integrator.test.ts` | Verlet stages, two-body attraction (TEST 3), circular (TEST 4), elliptical (TEST 5) and inclined (TEST 6) orbits, three-body (TEST 7), conservation (TEST 11), time reversibility, frame-rate independence, STEP, pause/resume (TEST 8), reset (TEST 9), instability handling |
 | `CollisionSystem.test.ts` | Pass-through, merge, bounce, restitution, no repeated processing, in-simulation merge and bounce (TEST 13) |
+| `ContinuousCollision.test.ts` | Bodies crossing within one step (merge, bounce, pass), exact off-axis 3D elastic bounce with no overlap, misses vs hits in every direction, 3000 km/s and 1 mm/s collisions, Newton's cradle and double merge within one step, single bounce event, momentum with gravity, black-hole capture in every mode, physical (not on-screen) radius, determinism, close-flyby energy with and without substepping, one substep for normal systems, render interpolation |
 | `Statistics.test.ts` | Energies, momentum, angular momentum, centre of mass, softened potential |
 | `BodyFactory.test.ts` | Scientific-notation parsing, density/radius, body at (1e8, 0, 0) (TEST 2), validation |
 | `BlackHole.test.ts` | Horizon radius 2GM/c², volume following mass, capture in every mode with conserved mass/momentum, swept capture, example run, save/load |
@@ -189,6 +197,15 @@ tests/                    Vitest unit tests
   ~100-body target, so `workers/PhysicsWorker.ts` from the original plan was left out.
 - **Accuracy**: direct O(N²) summation, so it becomes slow for many hundreds of bodies (no Barnes–Hut). Velocity Verlet with a
   fixed Δt needs Δt to be small compared with the fastest orbit. The statistics panel warns when Δt looks too large.
+- **Collisions** take each body's path through a (sub)step as a straight line from its previous to its new
+  position; along a strongly curved path this chord is an approximation (substepping keeps the steps short during
+  close encounters). After a bounce a body moves on in a straight line for the rest of that step, without gravity.
+  A body goes through at most one wormhole mouth per step. Bodies left resting in contact by inelastic bounces are
+  kept apart but do not model friction or rolling.
+- **Adaptive substepping** changes the step size during an encounter, which gives up Velocity Verlet's exact time
+  symmetry for that step: energy errors there are small (≈ 10⁻⁵ of the encounter energy at η = 3 %) but no longer
+  strictly bounded. Substeps are capped at 256 per step, so a near-collision of point masses (zero softening) can still
+  be under-resolved; use softening or merge mode for such cases.
 - **Trajectories** are in the inertial frame (a followed body's trail is not drawn relative to it). Points are stored
   when the direction of motion has turned by 0.5°, and at least every 100 steps.
 - **Relativity** is 1PN only: no light bending or lensing, no higher orders (gravitational waves are a separate option), and
