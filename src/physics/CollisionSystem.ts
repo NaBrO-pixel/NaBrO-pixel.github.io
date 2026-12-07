@@ -1,7 +1,7 @@
 import { CelestialBody } from '../objects/CelestialBody';
 import { createId } from '../objects/BodyFactory';
 import { C_LIGHT, G } from './constants';
-import { clampSpinVec } from './Kerr';
+import { clampSpinVec, plungeRadius } from './Kerr';
 import type { Vec3 } from './vector';
 
 export type CollisionMode = 'pass' | 'merge' | 'bounce';
@@ -253,6 +253,15 @@ function impulse(a: CelestialBody, b: CelestialBody, n: { x: number; y: number; 
  *
  * `dt` is the step length: a bounced body moves on with its new velocity for the rest of the step.
  */
+/** Distance at which a pair is captured: touching radii, or for a black hole the plunge radius. */
+function contactRadius(a: CelestialBody, b: CelestialBody, plunge?: { G: number; c: number }): number {
+  const R = a.radius + b.radius;
+  if (!plunge || !(a.isBlackHole || b.isBlackHole)) return R;
+  const r = { x: b.position.x - a.position.x, y: b.position.y - a.position.y, z: b.position.z - a.position.z };
+  const v = { x: b.velocity.x - a.velocity.x, y: b.velocity.y - a.velocity.y, z: b.velocity.z - a.velocity.z };
+  return Math.max(R, plungeRadius(a.mass + b.mass, r, v, plunge.G, plunge.c));
+}
+
 export class CollisionSystem {
   /** Pairs that were in contact in the previous call: a contact continuing from it is not a new bounce. */
   private overlapping = new Set<string>();
@@ -261,7 +270,11 @@ export class CollisionSystem {
     this.overlapping.clear();
   }
 
-  process(bodies: CelestialBody[], mode: CollisionMode, restitution: number, dt = 0): CollisionResult {
+  /**
+   * With `plunge` (relativity on), a pair with a black hole merges once it passes the relativistic
+   * plunge radius of its relative orbit (Kerr.plungeRadius), not only when the horizon is touched.
+   */
+  process(bodies: CelestialBody[], mode: CollisionMode, restitution: number, dt = 0, plunge?: { G: number; c: number }): CollisionResult {
     const result: CollisionResult = { bodies, merges: [], bounces: 0, changed: false };
     const anyBlackHole = bodies.some((b) => b.isBlackHole);
     if ((mode === 'pass' && !anyBlackHole) || bodies.length < 2) {
@@ -286,7 +299,7 @@ export class CollisionSystem {
       const sa = segs[i], sb = segs[j];
       if (!sa.alive || !sb.alive || !relevant(sa.body, sb.body)) return;
       if (bouncedThisStep.has(pairKey(sa.body, sb.body))) return;
-      const t = firstContact(sa, sb, sa.body.radius + sb.body.radius);
+      const t = firstContact(sa, sb, contactRadius(sa.body, sb.body, plunge));
       if (t >= 0) cand.push([t, i, j]);
     };
     for (let i = 0; i < segs.length; i++) for (let j = i + 1; j < segs.length; j++) testPair(i, j);

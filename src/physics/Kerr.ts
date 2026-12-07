@@ -147,3 +147,22 @@ export function mergerRemnant(inp: RemnantInput): { mass: number; chi: Vec3; rad
   const radiated = Math.max(0, Math.min(0.5, frac)) * M;
   return { mass: M - radiated, chi, radiated };
 }
+
+/**
+ * Plunge radius of a pair, in the simulation's (harmonic) coordinates, in metres. Post-Newtonian
+ * equations cannot follow the last plunge, so a pair is merged once it passes the point of no return
+ * of its relative orbit, mapped (as in the effective-one-body picture) to a test particle in the
+ * Schwarzschild geometry of the total mass M:
+ *   V²(r) = (1 − 2/r)(1 + ℓ²/r²), r in GM/c², ℓ = |r × v| / (GM/c) (relative orbit).
+ * For ℓ² ≥ 12 the potential has a barrier, whose top is the unstable circular orbit
+ *   r_peak = (ℓ²/2)(1 − √(1 − 12/ℓ²)),  between 6 (ℓ² = 12, the ISCO) and 3 (ℓ → ∞, the photon sphere);
+ * anything moving inward inside it falls in. For ℓ² < 12 there is no barrier and inside the ISCO
+ * (r = 6) nothing can stay in orbit. Schwarzschild r is the harmonic r plus GM/c².
+ */
+export function plungeRadius(M: number, r: Vec3, v: Vec3, G: number, c: number): number {
+  const rg = (G * M) / (c * c);
+  const lx = r.y * v.z - r.z * v.y, ly = r.z * v.x - r.x * v.z, lz = r.x * v.y - r.y * v.x;
+  const l2 = (lx * lx + ly * ly + lz * lz) / ((G * M) / c) ** 2;
+  const rPeak = l2 >= 12 ? (l2 / 2) * (1 - Math.sqrt(1 - 12 / l2)) : 6;
+  return (rPeak - 1) * rg;
+}

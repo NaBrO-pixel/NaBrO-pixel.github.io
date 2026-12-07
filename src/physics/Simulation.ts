@@ -1,7 +1,7 @@
 import { CelestialBody, type BodyDefinition, type BodyType, radiusFromVolume } from '../objects/CelestialBody';
 import { cloneDefinition } from '../objects/BodyFactory';
 import { C_LIGHT, G as G_CONST } from './constants';
-import { addPostNewtonianAccelerations, addRadiationReaction, addSpinOrbitAccelerations, precessSpins, clockRate, computeAccelerations, potentialAt, strainOnZAxis, type GwSource } from './GravityEngine';
+import { addRadiationReaction, addSpinOrbitAccelerations, precessSpins, clockRate, computeAccelerations, computeRelativisticAccelerations, potentialAt, strainOnZAxis, type GwSource } from './GravityEngine';
 import { velocityVerletStep } from './Integrator';
 import { kerrRingdown, mergerRemnant } from './Kerr';
 import { CollisionSystem, closestApproachSq, type CollisionMode, type MergeEvent } from './CollisionSystem';
@@ -318,11 +318,13 @@ export class Simulation {
 
   private computeAcc(bodies: readonly CelestialBody[]): void {
     const { G, softening, relativity } = this.params;
-    computeAccelerations(bodies, G, softening);
     if (relativity) {
-      addPostNewtonianAccelerations(bodies, G, C_LIGHT, softening);
+      if (this.potential.length < bodies.length) this.potential = new Float64Array(bodies.length * 2);
+      computeRelativisticAccelerations(bodies, G, C_LIGHT, softening, this.potential);
+      this.potentialOf = bodies;
+      this.potentialCount = bodies.length;
       addSpinOrbitAccelerations(bodies, G, C_LIGHT, softening);
-    }
+    } else computeAccelerations(bodies, G, softening);
     if (this.params.gravitationalWaves) addRadiationReaction(bodies, G, C_LIGHT, softening);
   }
 
@@ -386,7 +388,15 @@ export class Simulation {
     }
     this.ensureAccelerations();
     // proper time uses the clock rates at the start of the step
-    if (relativity) for (const b of this.bodies) b.properTime += dt * this.clockRateOf(b);
+    if (relativity) {
+      // the potential from the last force evaluation, which was at these positions
+      const bs = this.bodies;
+      const cached = this.potentialOf === bs && this.potentialCount === bs.length;
+      for (let i = 0; i < bs.length; i++) {
+        const b = bs[i];
+        b.properTime += dt * (cached ? clockRate(this.potential[i], b.speed, C_LIGHT) : this.clockRateOf(b));
+      }
+    }
     if (gravitationalWaves) {
       // measure (without applying) the power being radiated at the start of the step
       const gw = addRadiationReaction(this.bodies, this.params.G, C_LIGHT, this.params.softening, false);
@@ -415,6 +425,11 @@ export class Simulation {
     this.stepCount++;
     return true;
   }
+
+  /** Newtonian potential of each body from the last relativistic force evaluation, for `potentialOf`. */
+  private potential = new Float64Array(0);
+  private potentialOf: readonly CelestialBody[] | null = null;
+  private potentialCount = 0;
 
   /** Substeps used by the last step (1 unless a close encounter needed more). */
   lastSubsteps = 1;
@@ -456,7 +471,7 @@ export class Simulation {
     if (this.params.relativity) precessSpins(bodies, this.params.G, C_LIGHT, this.params.softening, h);
     this.time += h;
 
-    const res = this.collisions.process(this.bodies, this.params.collisionMode, this.params.restitution, h);
+    const res = this.collisions.process(this.bodies, this.params.collisionMode, this.params.restitution, h, this.params.relativity ? { G: this.params.G, c: C_LIGHT } : undefined);
     if (res.merges.length > 0) {
       this.bodies = res.bodies;
       if (this.params.gravitationalWaves) for (const m of res.merges) this.blackHoleMerger(m);

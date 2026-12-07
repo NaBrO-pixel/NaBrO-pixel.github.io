@@ -8,7 +8,10 @@ export interface Settings {
   softening: number; // m
   collisionMode: CollisionMode;
   restitution: number;
-  /** First post-Newtonian (general relativity) corrections and proper-time clocks. */
+  /**
+   * General-relativity corrections (1PN, 1.5PN spin–orbit) and proper-time clocks. Always on in the app:
+   * kept in the settings for save-file compatibility, and forced to true on load and apply.
+   */
   relativity: boolean;
   /** Gravitational radiation reaction: binaries lose energy to gravitational waves. */
   gravitationalWaves: boolean;
@@ -50,7 +53,7 @@ export const DEFAULT_SETTINGS: Settings = {
   softening: 0,
   collisionMode: 'merge',
   restitution: 0.8,
-  relativity: false,
+  relativity: true,
   gravitationalWaves: false,
   timeRate: 86400,
   speedMultiplier: 1,

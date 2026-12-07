@@ -666,6 +666,7 @@ export class App {
   }
 
   private applySettings(s: Settings): void {
+    s = { ...s, relativity: true }; // relativity is always on
     const prev = this.settings;
     this.settings = s;
     this.sim.setParams({ dt: s.timestep, softening: s.softening, collisionMode: s.collisionMode, restitution: s.restitution, relativity: s.relativity, gravitationalWaves: s.gravitationalWaves });
@@ -886,7 +887,7 @@ export class App {
   private updateHud(): void {
     const cell = this.scene.grid.cellSize;
     setText(this.hud.grid, this.settings.showGrid ? `Grid cell ${formatNumber(cell, 2)} m` : '');
-    setText(this.hud.mode, `${this.scene.camera.isOrtho ? 'Orthographic' : 'Perspective'}${this.settings.relativity ? ' · Relativity on (1PN)' : ''}${this.settings.gravitationalWaves ? ' · Gravitational waves on' : ''}`);
+    setText(this.hud.mode, `${this.scene.camera.isOrtho ? 'Orthographic' : 'Perspective'}' · Relativity on'${this.settings.gravitationalWaves ? ' · Gravitational waves on' : ''}`);
     const f = this.followId ? this.sim.getBody(this.followId) : null;
     this.hud.follow.hidden = !f;
     if (f) setText(this.hud.follow.querySelector('span')!, `Following ${f.name}`);

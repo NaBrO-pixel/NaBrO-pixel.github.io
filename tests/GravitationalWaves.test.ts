@@ -218,7 +218,9 @@ describe('Gravitational waves (2.5PN radiation reaction)', () => {
     restoreSimulation(sim, data);
     while (sim.bodies.length > 1 && sim.time < 6) expect(sim.step()).toBe(true);
     expect(sim.bodies.length).toBe(1);
-    expect(sim.time).toBeGreaterThan(4.6);
-    expect(sim.time).toBeLessThan(4.9);
+    // relativity is always on: the 1PN inspiral is followed until the pair passes its plunge radius
+    // (the ISCO, ~6GM/c²), ~3.9 s, rather than until the horizons touch (~4.8 s at quadrupole order)
+    expect(sim.time).toBeGreaterThan(3.7);
+    expect(sim.time).toBeLessThan(4.1);
   });
 });

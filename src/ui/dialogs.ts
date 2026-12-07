@@ -31,7 +31,6 @@ export async function openSettingsDialog(current: Settings): Promise<Settings | 
   const vacc = numberField('Fixed: acceleration', 'm of arrow per m/s²', current.accelerationScale, { positive: true });
   const vforce = numberField('Fixed: force', 'm of arrow per N', current.forceScale, { positive: true });
   const low = h('input', { type: 'checkbox', checked: current.lowQuality });
-  const rel = h('input', { type: 'checkbox', checked: current.relativity, 'aria-label': 'Relativity' });
   const gw = h('input', { type: 'checkbox', checked: current.gravitationalWaves, 'aria-label': 'Gravitational waves' });
   const zoomOut = h('output', { class: 'mono' }, current.zoomSensitivity.toFixed(2));
   const zoomSens = h('input', { type: 'range', min: '0.05', max: '2', step: '0.05', value: String(current.zoomSensitivity), 'aria-label': 'Zoom sensitivity', class: 'range' });
@@ -46,10 +45,10 @@ export async function openSettingsDialog(current: Settings): Promise<Settings | 
     h('div', { class: 'row-2' }, dt.el, soft.el),
     h('div', { class: 'row-2' }, h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Collision mode'), mode), rest.el),
     h('p', { class: 'hint' }, `G = ${formatNumber(G, 6)} m³ kg⁻¹ s⁻² (fixed). Smaller Δt is more accurate but slower. Softening ε replaces r² with r² + ε² in the force law (0 = exact Newtonian).`),
-    h('label', { class: 'check' }, rel, ' Relativity: general-relativity corrections (1PN, plus 1.5PN spin–orbit for spinning black holes) and proper-time clocks'),
-    h('p', { class: 'hint' }, 'Adds the velocity-dependent 1PN term that makes orbits precess (Mercury: 43″ per century; much faster near black holes) and tracks each body’s own clock, slowed by speed and gravity. Spinning (Kerr) black holes drag orbits round their spin axis (Lense–Thirring) and their spins precess. Not included: light bending, spin–spin forces, higher orders. Newtonian energy is then no longer exactly conserved.'),
+    h('p', { class: 'check' }, h('span', {}, h('strong', {}, 'Relativity: always on'), ' — general-relativity corrections (1PN, plus 1.5PN spin–orbit for spinning black holes) and proper-time clocks')),
+    h('p', { class: 'hint' }, 'Every run includes the velocity-dependent 1PN term that makes orbits precess (Mercury: 43″ per century; much faster near black holes) and tracks each body’s own clock, slowed by speed and gravity. Spinning (Kerr) black holes drag orbits round their spin axis (Lense–Thirring) and their spins precess. Not included: light bending, spin–spin forces, higher orders. Newtonian energy is therefore not exactly conserved.'),
     h('label', { class: 'check' }, gw, ' Gravitational waves: orbits lose energy to gravitational radiation (2.5 post-Newtonian radiation reaction)'),
-    h('p', { class: 'hint' }, 'Close, massive pairs spiral in and merge: two 30-solar-mass black holes 2,000 km apart merge in under 5 seconds, while the Earth–Sun orbit would take ~10²³ years. Shows a wave monitor (strain at 100 Mpc) and ripples expanding at the speed of light. Works with or without Relativity; with both on, the final plunge (closer than ~4GM/c²) is unreliable.'),
+    h('p', { class: 'hint' }, 'Close, massive pairs spiral in and merge: two 30-solar-mass black holes 2,000 km apart merge in under 5 seconds, while the Earth–Sun orbit would take ~10²³ years. Shows a wave monitor (strain at 100 Mpc) and ripples expanding at the speed of light. Relativity is always on as well: a black-hole pair merges once it passes its point of no return (the plunge radius, ~5GM/c² for a slow inspiral), which post-Newtonian equations cannot follow.'),
     h('h4', {}, 'Time'),
     h('div', { class: 'row-2' }, h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Simulated time per real second at 1×'), rateSel), rateCustom.el),
     h('p', { class: 'hint' }, 'The speed buttons multiply this rate. Speed never changes Δt, G or any physical property.'),
@@ -79,7 +78,7 @@ export async function openSettingsDialog(current: Settings): Promise<Settings | 
           softening: soft.value(),
           collisionMode: mode.value as Settings['collisionMode'],
           restitution: rest.value(),
-          relativity: rel.checked,
+          relativity: true,
           gravitationalWaves: gw.checked,
           timeRate: rate,
           trailMaxPoints: Math.round(trail.value()),
@@ -117,7 +116,7 @@ export function openHelpDialog(): void {
   const content = h(
     'div',
     { class: 'help' },
-    h('p', {}, 'ORBIT is a 3D Newtonian N-body sandbox. Every body attracts every other body; all motion comes from numerically integrating Newton’s law of gravitation with the Velocity Verlet method.'),
+    h('p', {}, 'ORBIT is a 3D N-body sandbox. Every body attracts every other body; all motion comes from numerically integrating Newton’s law of gravitation with general-relativity corrections (always on: 1PN, plus spin–orbit for spinning black holes) using the Velocity Verlet method.'),
     h('h4', {}, 'Getting started'),
     h('ol', {},
       h('li', {}, 'Press CREATE BODY, enter a name, position (m), mass (kg), volume (m³) and initial velocity (m/s). Numbers accept scientific notation such as 5.972e24.'),

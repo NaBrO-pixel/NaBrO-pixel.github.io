@@ -125,6 +125,7 @@ function settingsOf(v: unknown): Settings {
     if (typeof def === 'number') (s as unknown as Record<string, unknown>)[key] = num(o[key], path);
     else if (typeof def === 'boolean') (s as unknown as Record<string, unknown>)[key] = bool(o[key], path);
   }
+  s.relativity = true; // relativity is always on, also for saves made when it was optional
   if (o.collisionMode !== undefined) {
     if (typeof o.collisionMode !== 'string' || !(COLLISION_MODES as string[]).includes(o.collisionMode))
       fail('settings.collisionMode', 'unknown collision mode');

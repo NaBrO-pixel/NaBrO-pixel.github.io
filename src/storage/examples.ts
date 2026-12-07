@@ -23,7 +23,7 @@ function zeroMomentum(defs: BodyDefinition[]): BodyDefinition[] {
 }
 
 function build(name: string, defs: BodyDefinition[], settings: Partial<Settings>): SaveData {
-  const s = { ...DEFAULT_SETTINGS, showTrajectories: true, ...settings };
+  const s = { ...DEFAULT_SETTINGS, showTrajectories: true, ...settings, relativity: true };
   const sim = new Simulation({ dt: s.timestep, softening: s.softening, collisionMode: s.collisionMode, restitution: s.restitution, relativity: s.relativity, gravitationalWaves: s.gravitationalWaves });
   for (const d of defs) sim.addBody(d);
   return snapshotSimulation(sim, s, name);
@@ -205,13 +205,16 @@ export const EXAMPLES: Example[] = [
   {
     name: 'Binary black hole merger (gravitational waves)',
     description:
-      'Two black holes of 36 and 29 solar masses (like GW150914, the first wave LIGO detected), 2,000 km apart. Gravitational waves carry away energy: they spiral in faster and faster and merge after about 4.8 s, as predicted by the quadrupole formula.',
+      'Two black holes of 36 and 29 solar masses (like GW150914, the first wave LIGO detected), 2,000 km apart. Gravitational waves carry away energy: they spiral in faster and faster and, after about 3.9 s, pass the innermost stable orbit (~6GM/c²) and plunge together into one spinning black hole.',
     build: () => {
       const m1 = 36 * SUN.mass;
       const m2 = 29 * SUN.mass;
       const M = m1 + m2;
       const a = 2e6;
-      const v = vc(M, a); // relative circular speed
+      // relative circular speed of the 1PN orbit (relativity is always on): slower than Newtonian, so that the
+      // pair starts on a circular rather than an eccentric orbit
+      const x = (G * M) / (C_LIGHT * C_LIGHT * a);
+      const v = Math.sqrt(((G * M) / a) * (1 - 4 * x) / (1 - x));
       const defs = [
         body('Black hole 36 M☉', 'blackhole', '#ff9a3c', m1, blackHoleVolume(m1), [(-a * m2) / M, 0, 0], [0, (-v * m2) / M, 0]),
         body('Black hole 29 M☉', 'blackhole', '#ffcf7a', m2, blackHoleVolume(m2), [(a * m1) / M, 0, 0], [0, (v * m1) / M, 0]),
@@ -220,7 +223,6 @@ export const EXAMPLES: Example[] = [
         timestep: 2e-5,
         timeRate: 0.25,
         gravitationalWaves: true,
-        relativity: false,
         collisionMode: 'merge',
         trailMaxPoints: 8000,
       });

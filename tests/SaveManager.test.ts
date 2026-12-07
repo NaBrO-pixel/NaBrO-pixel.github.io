@@ -26,6 +26,7 @@ function makeSim() {
 describe('Saving and loading (TEST 10)', () => {
   it('round-trips every body property, initial conditions, time and settings', () => {
     const sim = makeSim();
+    sim.setParams({ relativity: true }); // as in the app, where relativity is always on
     const settings = { ...DEFAULT_SETTINGS, timestep: 120, softening: 10, collisionMode: 'bounce' as const, restitution: 0.4, speedMultiplier: 5, showVelocity: true, showGrid: false };
     const json = JSON.stringify(snapshotSimulation(sim, settings, 'My system'));
     const data = parseSaveJSON(json);

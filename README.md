@@ -2,8 +2,8 @@
 
 ORBIT is a free, browser-based 3D gravitational sandbox. It opens on an empty universe.
 You can place planets, stars and moons at any XYZ coordinate, set their mass, volume and velocity,
-then press **PLAY** to watch real Newtonian N-body gravity, integrated numerically, move them
-along their 3D trajectories.
+then press **PLAY** to watch real N-body gravity (Newton's law with general-relativity corrections, always on),
+integrated numerically, move them along their 3D trajectories.
 
 **Live site:** https://nabro-pixel.github.io/ (after the first deployment, see below)
 
@@ -28,20 +28,21 @@ paid services.
 - **Adaptive substepping**: when two bodies come so close that Δt is no longer small compared with their free-fall time
   √(r³/(G(m₁+m₂))) (close encounters, plunges), the step is split into 2, 4, … up to 256 equal substeps so that each is at
   most 3 % of it. Well-resolved systems (all the examples in normal running) use one substep, so they are unchanged.
-- **Relativity (optional, Settings → Physics)**: adds the first post-Newtonian (1PN) correction of general relativity,
+- **Relativity (always on)**: every run includes the first post-Newtonian (1PN) correction of general relativity,
   a_rel = GM/(c²r³)[(4GM/r − v²)r + 4(r·v)v] for every pair, shared so that total momentum is still conserved. Orbits then
   precess: the tests reproduce Mercury's 43″ per century (42.999″ measured) and ~9° per orbit near a 4-million-solar-mass
   black hole, within 1 % of 6πGM/(c²a(1−e²)). Each body also gets its own clock: v/c, the clock rate
   dτ/dt = √(1 + 2Φ/c² − v²/c²) and the accumulated proper time τ are shown in its properties.
 - **Gravitational waves (optional, Settings → Physics)**: adds the 2.5PN radiation-reaction force for every pair, so
   orbits lose energy and spiral in. A circular binary radiates exactly the quadrupole (Peters) power, its separation
-  shrinks at the textbook rate, and a 36 + 29 M☉ binary (like GW150914) merges at the predicted time (within 1 %),
-  radiating about 3 M☉c². The *gravitational-wave monitor* (View menu) plots the strain h₊ a detector 100 Mpc away on
+  shrinks at the textbook rate, and the quadrupole-order merger time of a 36 + 29 M☉ binary (like GW150914) is
+  reproduced within 1 % (tested with relativity switched off in the engine). In the app relativity is on as well: the
+  binary is started on its 1PN circular orbit, inspirals and merges after ~3.9 s, when it passes its plunge radius. The *gravitational-wave monitor* (View menu) plots the strain h₊ a detector 100 Mpc away on
   the +Z axis would record (the chirp), with wave frequency, peak strain, radiated power and total energy radiated.
   In the viewport, rings expand at the speed of light from the strongest radiating pair, one per wave period
-  (zoom out to see them: the wavelength is many times the orbit). When two black holes merge, the remnant is lighter
-  than the pair by the orbit's binding energy / c² (36 + 29 M☉ gives 60.8 M☉; GW150914 gave 62 M☉), and the monitor
-  shows its **ringdown**: the fundamental quasi-normal mode of a non-rotating black hole (~200 Hz, τ ≈ 3.4 ms here),
+  (zoom out to see them: the wavelength is many times the orbit). When two black holes merge, the remnant's mass
+  and spin come from numerical-relativity fits (36 + 29 M☉ gives ~62 M☉ spinning at χ ≈ 0.68, as GW150914 did), and the
+  monitor shows its **ringdown**: the fundamental quasi-normal mode of the spinning (Kerr) remnant (~280 Hz here),
   starting from the inspiral's last amplitude and phase. The chart then keeps the whole chirp–merger–ringdown on screen.
 - Statistics: total mass, kinetic/potential/mechanical energy, linear and angular momentum, centre of mass, and drift since the last change.
 
@@ -53,20 +54,26 @@ paid services.
   preview with coordinates and guide lines, adjust the numbers, then confirm.
 - **Black holes**: choose the *Black Hole* type or a preset (10 M☉ stellar, 4×10⁶ M☉ supermassive). The size is the
   event horizon r = 2GM/c², set by the mass (the volume field is locked and follows the mass, also when editing).
-  Anything that reaches the horizon is swallowed in every collision mode: mass and momentum are conserved and the
+  Anything that reaches the horizon (or passes its relativistic plunge radius, see below) is swallowed in every collision mode: mass and momentum are conserved and the
   horizon grows. Because horizons are tiny, capture uses the closest approach during each step, so fast bodies
   cannot skip past it. Black holes are drawn as a black core with an accretion disc and photon ring.
 - **Spinning (Kerr) black holes**: a black hole can be given a spin χ = cJ/(GM²) between 0 and 0.998 and an axis (tilt and
   azimuth) when creating or editing it. The horizon becomes r₊ = (GM/c²)(1 + √(1 − χ²)), and the properties panel shows the
   ergosphere, the prograde ISCO (Bardeen–Press–Teukolsky) and its accretion efficiency, the horizon angular velocity, the
-  irreducible mass and extractable rotational energy, the Kerr ringdown mode and the Hawking temperature. With Relativity
-  on, spin enters the motion through the 1.5PN spin–orbit acceleration (Kidder 1995), which drags orbits round the spin
+  irreducible mass and extractable rotational energy, the Kerr ringdown mode and the Hawking temperature. Spin
+  enters the motion through the 1.5PN spin–orbit acceleration (Kidder 1995), which drags orbits round the spin
   axis (Lense–Thirring: nodes advance at 2GJ/(c²a³(1−e²)^{3/2})), and spins precess (geodetic/spin–orbit precession about
   the total angular momentum, magnitude kept exactly). Mergers of two black holes give a remnant whose spin and radiated
   energy come from numerical-relativity fits (Barausse–Rezzolla 2009, Barausse–Morozova–Rezzolla 2012): two equal,
   non-spinning holes give χ ≈ 0.69 and radiate ≈ 4.8% of their mass, as for GW150914; other mergers conserve angular
   momentum into the spin. The ergosphere (oblate wireframe) and spin axis are drawn, and the disc lies in the equator
   at the ISCO.
+- **Relativistic plunge**: post-Newtonian equations cannot follow the final plunge, so a pair involving a black hole
+  merges once it passes its point of no return. The relative orbit is mapped to a test particle in the Schwarzschild
+  geometry of the total mass (as in the effective-one-body approach): with ℓ = |r × v|/(GM/c), anything moving inward
+  inside the top of the effective-potential barrier, r = (ℓ²/2)(1 − √(1 − 12/ℓ²)) GM/c² (between the photon sphere at 3
+  and the ISCO at 6), falls in; with ℓ² < 12 there is no barrier and the limit is the ISCO. So a body arriving from far
+  away with ℓ < 4 is captured even though Newtonian gravity would let it swing past.
 - **Wormholes** (speculative): choosing *Wormhole* creates two linked mouths (the second at an "Exit mouth position").
   A body whose centre passes through either throat comes out of the other mouth with the same velocity relative to the
   mouth, travelling in the same direction. Mouths have mass and move under gravity, never collide with anything, are
@@ -148,8 +155,9 @@ npm run test       # Vitest physics/unit tests
 | `Statistics.test.ts` | Energies, momentum, angular momentum, centre of mass, softened potential |
 | `BodyFactory.test.ts` | Scientific-notation parsing, density/radius, body at (1e8, 0, 0) (TEST 2), validation |
 | `BlackHole.test.ts` | Horizon radius 2GM/c², volume following mass, capture in every mode with conserved mass/momentum, swept capture, example run, save/load |
-| `Relativity.test.ts` | Mercury's 43″/century and strong-field precession vs 6πGM/(c²p), momentum conservation, exact Newtonian results with relativity off, clock rates (special and gravitational), proper time, rosette example |
+| `Relativity.test.ts` | Mercury's 43″/century and strong-field precession vs 6πGM/(c²p), momentum conservation, exact Newtonian results with relativity off in the engine, clock rates (special and gravitational), proper time, rosette example |
 | `Spin.test.ts` | Kerr horizon, ergosphere, ISCO, Ω_H, irreducible mass, Hawking temperature, Kerr ringdown, merger fits (equal mass, GW150914, aligned vs anti-aligned, symmetry), angular momentum into spin, Lense–Thirring node and periapsis rates, momentum conservation, spin precession about J, save/load and validation, frame-dragging example |
+| `Plunge.test.ts` | Relativity on by default, forced on for old saves and in every example; plunge radius vs the Schwarzschild effective potential (ISCO, marginally bound orbit, photon sphere); capture below ℓ = 4 that Newtonian gravity would miss; a flyby above it survives |
 | `GravitationalWaves.test.ts` | Peters power, da/dt, merger time vs (5/256)c⁵a⁴/(G³m₁m₂M), energy balance, momentum conservation, strain amplitude and phase, remnant mass, ringdown mode (frequency, damping, continuity), off by default, save/load, merger example |
 | `Wormhole.test.ts` | Transport with relative velocity kept, swept detection, no collisions, unlinked mouths inert, save/load and broken links, RESET, example jump from 1 AU to ~1.6 AU |
 | `SaveManager.test.ts` | Save/load round trip of all properties and settings (TEST 10), localStorage slots, rejecting malformed or malicious files |
@@ -225,20 +233,21 @@ tests/                    Vitest unit tests
   (gravitational waves are a separate option), and
   the per-pair terms omit corrections of order m₁m₂/(m₁+m₂)². It is accurate while v ≪ c and r ≫ GM/c²; very close
   to a black hole (where speeds approach c) it is only qualitative. The velocity-dependent force is integrated with a
-  predicted velocity, so that step is no longer exactly symplectic. Off by default, so plain Newtonian runs are unchanged.
+  predicted velocity, so that step is no longer exactly symplectic. It is always on in the app (the engine can still
+  run without it, which the tests use for exact Newtonian checks), so Newtonian energy is not exactly conserved.
 - **Gravitational waves** use the leading-order (2.5PN) radiation reaction and quadrupole strain only. The merger is
-  the moment the horizons touch, with no plunge phase. The remnant's mass and spin come from numerical-relativity fits
+  the moment a pair passes its plunge radius (a test-particle Schwarzschild estimate of the total mass: spin and the
+  mass ratio do not move it), and the plunge itself is skipped. The remnant's mass and spin come from numerical-relativity fits
   rather than from the simulated inspiral, the ringdown is a fitted Kerr fundamental mode that only appears in the strain
-  chart, and the remnant gets no recoil kick. With Relativity on as well, an inspiral is right until the last few orbits, but the final
-  plunge (below ~4GM/c²) is not reliable and can fling the bodies apart. The strain is computed for one observer on the
+  chart, and the remnant gets no recoil kick. The strain is computed for one observer on the
   +Z axis, and the radiation is not delayed by the travel time to the observer. Off by default.
 - **Wormholes** are not established physics: general relativity has wormhole solutions, but none is known to exist or
   to be traversable. The jump is a game mechanic: it conserves neither momentum nor energy, and a body's trail
   restarts at the exit.
-- **Black holes** use the same gravity as everything else (Newtonian, plus 1PN and radiation reaction when those are on):
-  no light bending, and no tidal disruption; a star touching the horizon is swallowed whole.
+- **Black holes** use the same gravity as everything else (Newtonian plus 1PN, and radiation reaction when that is on):
+  no light bending, and no tidal disruption; a star that touches the horizon or passes the plunge radius is swallowed whole.
   The disc and photon ring are decoration only.
-- **Spin** only affects motion with Relativity on, and only through the leading spin–orbit term: frame dragging is
+- **Spin** affects motion only through the leading spin–orbit term: frame dragging is
   accurate far from the hole (the next-order correction is ~8% at 100 GM/c², ~2% at 400 GM/c²) and qualitative close
   in. Spin precession comes from spin–orbit coupling only. Stars and planets have no spin. The spin is not restored
   by the instability rollback.

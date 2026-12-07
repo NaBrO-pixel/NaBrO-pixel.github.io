@@ -139,6 +139,69 @@ export function addPostNewtonianAccelerations(bodies: readonly MovingGravitating
   }
 }
 
+/**
+ * Newtonian plus 1PN accelerations in a single pass over the pairs (relativity is always on in the
+ * app, so this is the hot loop): the same result as computeAccelerations followed by
+ * addPostNewtonianAccelerations, up to rounding. If `potential` is given, it also receives each
+ * body's Newtonian potential Φ_i = −Σ G m_j / r (for the proper-time clocks).
+ */
+export function computeRelativisticAccelerations(bodies: readonly MovingGravitatingBody[], G: number, c: number, softening: number, potential?: Float64Array): void {
+  const n = bodies.length;
+  const eps2 = softening * softening;
+  const invC2 = 1 / (c * c);
+  for (let i = 0; i < n; i++) {
+    const a = bodies[i].acceleration;
+    a.x = 0;
+    a.y = 0;
+    a.z = 0;
+    if (potential) potential[i] = 0;
+  }
+  for (let i = 0; i < n; i++) {
+    const bi = bodies[i];
+    const pi = bi.position, vi = bi.velocity, ai = bi.acceleration;
+    const mi = bi.mass;
+    for (let j = i + 1; j < n; j++) {
+      const bj = bodies[j];
+      const pj = bj.position, vj = bj.velocity;
+      // r = r_i − r_j
+      const rx = pi.x - pj.x, ry = pi.y - pj.y, rz = pi.z - pj.z;
+      const r2 = rx * rx + ry * ry + rz * rz + eps2;
+      if (!(r2 > 0)) continue; // coincident bodies without softening: force undefined, skip
+      const r = Math.sqrt(r2);
+      const invR3 = 1 / (r2 * r);
+      if (!Number.isFinite(invR3)) continue;
+      const mj = bj.mass;
+      if (potential) {
+        potential[i] -= (G * mj) / r;
+        potential[j] -= (G * mi) / r;
+      }
+      // Newtonian: i is pulled toward j and j toward i
+      let axi = -rx * G * mj * invR3, ayi = -ry * G * mj * invR3, azi = -rz * G * mj * invR3;
+      let axj = rx * G * mi * invR3, ayj = ry * G * mi * invR3, azj = rz * G * mi * invR3;
+      // 1PN relative acceleration, shared in proportion to the other body's mass
+      const M = mi + mj;
+      if (M > 0) {
+        const vx = vi.x - vj.x, vy = vi.y - vj.y, vz = vi.z - vj.z;
+        const v2 = vx * vx + vy * vy + vz * vz;
+        const rv = rx * vx + ry * vy + rz * vz;
+        const GM = G * M;
+        const k = GM * invC2 * invR3;
+        const cr = k * ((4 * GM) / r - v2);
+        const cv = k * 4 * rv;
+        const px = cr * rx + cv * vx, py = cr * ry + cv * vy, pz = cr * rz + cv * vz;
+        if (Number.isFinite(px + py + pz)) {
+          const wi = mj / M, wj = mi / M;
+          axi += px * wi; ayi += py * wi; azi += pz * wi;
+          axj -= px * wj; ayj -= py * wj; azj -= pz * wj;
+        }
+      }
+      ai.x += axi; ai.y += ayi; ai.z += azi;
+      const aj = bj.acceleration;
+      aj.x += axj; aj.y += ayj; aj.z += azj;
+    }
+  }
+}
+
 /** Newtonian gravitational potential Φ = -Σ G m_j / r at a body's position (J/kg), other bodies only. */
 export function potentialAt(target: GravitatingBody, bodies: readonly GravitatingBody[], G: number, softening: number): number {
   const eps2 = softening * softening;
@@ -302,6 +365,7 @@ const hasSpin = (b: SpinningBody) => b.spin.x !== 0 || b.spin.y !== 0 || b.spin.
  * (in the equatorial plane the longitude of periapsis moves at −4GJ/(c²a³(1−e²)^{3/2})).
  */
 export function addSpinOrbitAccelerations(bodies: readonly SpinningBody[], G: number, c: number, softening: number): void {
+  if (!bodies.some(hasSpin)) return;
   const n = bodies.length;
   const eps2 = softening * softening;
   const invC = 1 / c;
@@ -360,6 +424,7 @@ export function addSpinOrbitAccelerations(bodies: readonly SpinningBody[], G: nu
  * addSpinOrbitAccelerations, the total angular momentum L + S₁ + S₂ is conserved at this order.
  */
 export function precessSpins(bodies: readonly SpinningBody[], G: number, c: number, softening: number, dt: number): void {
+  if (!bodies.some(hasSpin)) return;
   const n = bodies.length;
   const eps2 = softening * softening;
   const omegas = new Float64Array(3 * n);
