@@ -1,0 +1,151 @@
+import { describe, expect, it } from 'vitest';
+import { Simulation } from '../src/physics/Simulation';
+import { addRadiationReaction, strainOnZAxis } from '../src/physics/GravityEngine';
+import { C_LIGHT as c, G } from '../src/physics/constants';
+import { blackHoleVolume } from '../src/objects/CelestialBody';
+import { EXAMPLES } from '../src/storage/examples';
+import { parseSaveJSON } from '../src/storage/SaveManager';
+import { restoreSimulation, snapshotSimulation } from '../src/storage/serialize';
+import { DEFAULT_SETTINGS } from '../src/settings';
+import { body, def } from './helpers';
+
+const SUN = 1.989e30;
+const m1 = 36 * SUN;
+const m2 = 29 * SUN;
+const M = m1 + m2;
+
+/** Circular binary in the centre-of-mass frame, separation a, in the XY plane. */
+function binary(a: number, gw = true, dt = 2e-5): Simulation {
+  const v = Math.sqrt((G * M) / a);
+  const sim = new Simulation({ dt, gravitationalWaves: gw, collisionMode: 'merge' });
+  sim.addBody(def(m1, { x: (-a * m2) / M, y: 0, z: 0 }, { x: 0, y: (-v * m2) / M, z: 0 }, blackHoleVolume(m1), { type: 'blackhole', id: 'A' }));
+  sim.addBody(def(m2, { x: (a * m1) / M, y: 0, z: 0 }, { x: 0, y: (v * m1) / M, z: 0 }, blackHoleVolume(m2), { type: 'blackhole', id: 'B' }));
+  return sim;
+}
+const separation = (sim: Simulation) => {
+  const [a, b] = sim.bodies;
+  return Math.hypot(a.position.x - b.position.x, a.position.y - b.position.y, a.position.z - b.position.z);
+};
+const peters = (a: number) => (32 / 5) * (G ** 4 * m1 ** 2 * m2 ** 2 * M) / (c ** 5 * a ** 5);
+
+describe('Gravitational waves (2.5PN radiation reaction)', () => {
+  it('a circular binary radiates exactly the quadrupole (Peters) power', () => {
+    const a = 2e6;
+    const sim = binary(a);
+    sim.step();
+    expect(sim.gwPower / peters(a)).toBeCloseTo(1, 4);
+    expect(sim.gwSource!.separation).toBeCloseTo(a, -2);
+    expect(sim.gwSource!.period).toBeCloseTo(2 * Math.PI * Math.sqrt(a ** 3 / (G * M)), 4);
+  });
+
+  it('the orbit shrinks at da/dt = −(64/5) G³ m₁m₂M / (c⁵a³)', () => {
+    const a = 2e6;
+    const sim = binary(a);
+    const steps = 20000; // 0.4 s ≈ 2 orbits
+    for (let i = 0; i < steps; i++) sim.step();
+    const measured = (separation(sim) - a) / (steps * sim.params.dt);
+    const theory = (-(64 / 5) * G ** 3 * m1 * m2 * M) / (c ** 5 * a ** 3);
+    expect(measured / theory).toBeGreaterThan(0.97);
+    expect(measured / theory).toBeLessThan(1.05); // da/dt speeds up as a shrinks
+  });
+
+  it('merges at the predicted time T = (5/256) c⁵a⁴ / (G³ m₁m₂M), into one black hole', () => {
+    const a = 2e6;
+    const sim = binary(a);
+    let mergedAt = -1;
+    sim.onMerge = () => (mergedAt = sim.time);
+    const energy0 = -(G * m1 * m2) / (2 * a); // Newtonian orbital energy
+    let checkedBalance = false;
+    while (mergedAt < 0 && sim.time < 6) {
+      expect(sim.step()).toBe(true);
+      if (!checkedBalance && sim.time > 3) {
+        // energy balance: orbital energy lost = energy carried away by the waves
+        const lost = energy0 - -(G * m1 * m2) / (2 * separation(sim));
+        expect(sim.radiatedEnergy / lost).toBeGreaterThan(0.98);
+        expect(sim.radiatedEnergy / lost).toBeLessThan(1.02);
+        checkedBalance = true;
+      }
+    }
+    const T = ((5 / 256) * c ** 5 * a ** 4) / (G ** 3 * m1 * m2 * M);
+    expect(T).toBeCloseTo(4.77, 1);
+    expect(mergedAt / T).toBeGreaterThan(0.99);
+    expect(mergedAt / T).toBeLessThan(1.01);
+    expect(sim.bodies.length).toBe(1);
+    expect(sim.bodies[0].type).toBe('blackhole');
+    // a few solar masses of energy are radiated (GW150914: about 3 M☉c²)
+    expect(sim.radiatedEnergy / (SUN * c * c)).toBeGreaterThan(2);
+    expect(sim.radiatedEnergy / (SUN * c * c)).toBeLessThan(5);
+  });
+
+  it('radiation reaction conserves total momentum', () => {
+    const bodies = [
+      body(5e30, { x: 0, y: 0, z: 0 }, { x: 1e6, y: 0, z: 3e5 }),
+      body(2e30, { x: 3e7, y: 1e7, z: -2e6 }, { x: -2e6, y: 4e6, z: 0 }),
+      body(9e29, { x: -1e7, y: 4e7, z: 1e7 }, { x: 0, y: -1e6, z: 2e6 }),
+    ];
+    // start from zero so that only the (tiny) radiation-reaction term is summed, without rounding noise
+    for (const b of bodies) b.acceleration = { x: 0, y: 0, z: 0 };
+    const before = bodies.map((b) => ({ ...b.acceleration }));
+    const { power } = addRadiationReaction(bodies, G, c, 0);
+    expect(power).toBeGreaterThan(0);
+    const p = { x: 0, y: 0, z: 0 };
+    let scale = 0;
+    bodies.forEach((b, i) => {
+      p.x += b.mass * (b.acceleration.x - before[i].x);
+      p.y += b.mass * (b.acceleration.y - before[i].y);
+      p.z += b.mass * (b.acceleration.z - before[i].z);
+      scale += b.mass * Math.hypot(b.acceleration.x - before[i].x, b.acceleration.y - before[i].y, b.acceleration.z - before[i].z);
+    });
+    expect(scale).toBeGreaterThan(0);
+    expect(Math.hypot(p.x, p.y, p.z) / scale).toBeLessThan(1e-12);
+  });
+
+  it('strain seen face-on has amplitude h = 4Gμω²a² / (c⁴D) at twice the orbital frequency', () => {
+    const a = 2e6;
+    const D = 3.0857e24; // 100 Mpc
+    const sim = binary(a, false);
+    sim.ensureAccelerations();
+    const mu = (m1 * m2) / M;
+    const w = Math.sqrt((G * M) / a ** 3);
+    const expected = (4 * G * mu * w * w * a * a) / (c ** 4 * D);
+    const h0 = strainOnZAxis(sim.bodies, G, c, D);
+    expect(Math.hypot(h0.plus, h0.cross) / expected).toBeCloseTo(1, 6);
+    // separation along x at t = 0: pure "+" polarisation, h+ = −A cos(2ωt) with this sign convention
+    expect(h0.plus / expected).toBeCloseTo(-1, 6);
+    // a quarter orbit later the "+" strain has gone through half a wave
+    const quarter = Math.round(Math.PI / 2 / w / sim.params.dt);
+    for (let i = 0; i < quarter; i++) sim.step();
+    const h1 = strainOnZAxis(sim.bodies, G, c, D);
+    expect(h1.plus / expected).toBeCloseTo(1, 2);
+    expect(expected).toBeGreaterThan(1e-22); // LIGO-scale strain at 100 Mpc
+  });
+
+  it('is off by default, does nothing when off, and is saved with the settings', () => {
+    expect(DEFAULT_SETTINGS.gravitationalWaves).toBe(false);
+    const off = binary(2e6, false);
+    for (let i = 0; i < 1000; i++) off.step();
+    expect(off.radiatedEnergy).toBe(0);
+    expect(off.gwSource).toBeNull();
+    const plain = new Simulation({ dt: 2e-5 });
+    const sim2 = binary(2e6, false);
+    for (const b of sim2.initialConfig) plain.addBody({ ...b });
+    for (let i = 0; i < 1000; i++) plain.step();
+    expect(plain.bodies[1].position).toEqual(off.bodies[1].position);
+    const data = parseSaveJSON(JSON.stringify(snapshotSimulation(binary(2e6), { ...DEFAULT_SETTINGS, gravitationalWaves: true }, 'gw')));
+    expect(data.settings.gravitationalWaves).toBe(true);
+    const loaded = new Simulation();
+    restoreSimulation(loaded, data);
+    expect(loaded.params.gravitationalWaves).toBe(true);
+  });
+
+  it('the merger example runs to a single black hole', () => {
+    const data = EXAMPLES.find((x) => x.name.startsWith('Binary black hole merger'))!.build();
+    expect(data.settings.gravitationalWaves).toBe(true);
+    const sim = new Simulation();
+    restoreSimulation(sim, data);
+    while (sim.bodies.length > 1 && sim.time < 6) expect(sim.step()).toBe(true);
+    expect(sim.bodies.length).toBe(1);
+    expect(sim.time).toBeGreaterThan(4.6);
+    expect(sim.time).toBeLessThan(4.9);
+  });
+});

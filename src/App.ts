@@ -22,6 +22,10 @@ import { confirmDialog, showDialog, toast } from './ui/Modal';
 import { ObjectPanel } from './ui/ObjectPanel';
 import { PropertiesPanel } from './ui/PropertiesPanel';
 import { StatisticsPanel } from './ui/StatisticsPanel';
+import { GW_OBSERVER_DISTANCE, GravitationalWavePanel } from './ui/GravitationalWavePanel';
+import { GravitationalWaveRenderer } from './rendering/GravitationalWaveRenderer';
+import { strainOnZAxis } from './physics/GravityEngine';
+import { C_LIGHT } from './physics/constants';
 import { Toolbar } from './ui/Toolbar';
 import { TopBar, type MenuItem } from './ui/TopBar';
 
@@ -58,6 +62,8 @@ export class App {
   private navNext!: HTMLButtonElement;
   private navSig = '';
   private lastTeleportToast = 0;
+  private gwPanel!: GravitationalWavePanel;
+  private gwWaves!: GravitationalWaveRenderer;
   private selBar!: { root: HTMLElement; dot: HTMLElement; name: HTMLElement };
 
   constructor() {
@@ -173,6 +179,8 @@ export class App {
       bodies: () => this.sim.bodies,
     });
     this.stats = new StatisticsPanel($('stats-panel'));
+    this.gwPanel = new GravitationalWavePanel($('gw-panel'), () => this.setSetting('showGwPanel', false));
+    this.gwWaves = new GravitationalWaveRenderer(this.scene.scene);
     this.stats.onClose = () => this.setSetting('showStats', false);
 
     new TopBar(
@@ -252,7 +260,7 @@ export class App {
   step(): void {
     if (this.props.isEditing) this.props.cancelEdit();
     this.pause();
-    if (this.sim.step()) this.trails.sample(this.sim.bodies);
+    if (this.sim.step()) this.afterStep();
     for (const b of this.sim.bodies) b.prevPosition = { ...b.position };
     this.changed = true;
   }
@@ -364,6 +372,31 @@ export class App {
     }
     this.stats.resetReference();
     this.changed = true;
+  }
+
+  // ---------------------------------------------------------------- gravitational waves
+
+  /** Work done after every physics step: trail sampling and the gravitational-wave recorder. */
+  private afterStep(): void {
+    const sim = this.sim;
+    this.trails.sample(sim.bodies);
+    if (!sim.params.gravitationalWaves) return;
+    const h = strainOnZAxis(sim.bodies, sim.params.G, C_LIGHT, GW_OBSERVER_DISTANCE);
+    this.gwPanel.record(sim.time, h.plus, sim.gwSource ? sim.gwSource.period / 2 : 0, sim.params.dt);
+  }
+
+  /** The strongest radiating pair, in render coordinates, for the ripple display. */
+  private waveSource() {
+    const src = this.sim.gwSource;
+    if (!src || !this.sim.bodies.includes(src.a) || !this.sim.bodies.includes(src.b)) return null;
+    const pa = this.bodyRenderer.renderState.get(src.a.id)?.position;
+    const pb = this.bodyRenderer.renderState.get(src.b.id)?.position;
+    if (!pa || !pb) return null;
+    const M = src.a.mass + src.b.mass;
+    const center = pa.clone().multiplyScalar(src.a.mass / M).add(pb.clone().multiplyScalar(src.b.mass / M));
+    const r = new THREE.Vector3(src.b.position.x - src.a.position.x, src.b.position.y - src.a.position.y, src.b.position.z - src.a.position.z);
+    const v = new THREE.Vector3(src.b.velocity.x - src.a.velocity.x, src.b.velocity.y - src.a.velocity.y, src.b.velocity.z - src.a.velocity.z);
+    return { center, normal: r.cross(v), period: src.period, separation: src.separation };
   }
 
   // ---------------------------------------------------------------- go-to navigation
@@ -629,7 +662,7 @@ export class App {
   private applySettings(s: Settings): void {
     const prev = this.settings;
     this.settings = s;
-    this.sim.setParams({ dt: s.timestep, softening: s.softening, collisionMode: s.collisionMode, restitution: s.restitution, relativity: s.relativity });
+    this.sim.setParams({ dt: s.timestep, softening: s.softening, collisionMode: s.collisionMode, restitution: s.restitution, relativity: s.relativity, gravitationalWaves: s.gravitationalWaves });
     this.trails.setMaxPoints(s.trailMaxPoints);
     if (prev.lowQuality !== s.lowQuality || s === prev) {
       this.scene.setLowQuality(s.lowQuality);
@@ -639,6 +672,11 @@ export class App {
     this.scene.setGridVisible(s.showGrid);
     this.scene.setAxesVisible(s.showAxes);
     $('stats-panel').hidden = !s.showStats;
+    $('gw-panel').hidden = !(s.gravitationalWaves && s.showGwPanel);
+    if (!s.gravitationalWaves) {
+      this.gwPanel.clear();
+      this.gwWaves.clear();
+    }
     this.toolbar.setSpeedDisplay(s.speedMultiplier);
     if (prev.collisionMode !== s.collisionMode || prev.timestep !== s.timestep || prev.softening !== s.softening) this.stats.resetReference();
     this.changed = true;
@@ -694,6 +732,7 @@ export class App {
       { label: 'Bodies panel', checked: () => !body.contains('left-collapsed'), action: () => this.togglePanel('left') },
       { label: 'Properties panel', checked: () => !body.contains('right-collapsed'), action: () => this.togglePanel('right') },
       toggle('Statistics panel', 'showStats'),
+      toggle('Gravitational-wave monitor', 'showGwPanel'),
       { separator: true, label: '' },
       { label: 'Clear all trajectories', action: () => this.trails.clearAll() },
       toggle('Reduced visual quality', 'lowQuality'),
@@ -841,7 +880,7 @@ export class App {
   private updateHud(): void {
     const cell = this.scene.grid.cellSize;
     setText(this.hud.grid, this.settings.showGrid ? `Grid cell ${formatNumber(cell, 2)} m` : '');
-    setText(this.hud.mode, `${this.scene.camera.isOrtho ? 'Orthographic' : 'Perspective'}${this.settings.relativity ? ' · Relativity on (1PN)' : ''}`);
+    setText(this.hud.mode, `${this.scene.camera.isOrtho ? 'Orthographic' : 'Perspective'}${this.settings.relativity ? ' · Relativity on (1PN)' : ''}${this.settings.gravitationalWaves ? ' · Gravitational waves on' : ''}`);
     const f = this.followId ? this.sim.getBody(this.followId) : null;
     this.hud.follow.hidden = !f;
     if (f) setText(this.hud.follow.querySelector('span')!, `Following ${f.name}`);
@@ -867,7 +906,7 @@ export class App {
     const s = this.settings;
 
     if (sim.running) {
-      const res = sim.advance(realDt * s.timeRate * s.speedMultiplier, 14, () => this.trails.sample(sim.bodies));
+      const res = sim.advance(realDt * s.timeRate * s.speedMultiplier, 14, () => this.afterStep());
       if (res.lagging) this.lagUntil = now + 1000;
       if (res.steps > 0) this.changed = true;
     }
@@ -883,6 +922,7 @@ export class App {
     this.trails.update(sim.bodies, this.bodyRenderer.renderState, s.showTrajectories);
     this.vectors.update(sim.bodies, this.bodyRenderer.renderState, s, cam.distance);
     this.placement.update(cam, vh, s.minBodyPixels);
+    this.gwWaves.update(sim.time + sim.interpolationAlpha * sim.params.dt, this.waveSource(), s.gravitationalWaves);
     this.scene.render();
 
     this.uiAccum -= realDt;
@@ -898,6 +938,14 @@ export class App {
         lagging: now < this.lagUntil,
         stepCount: sim.stepCount,
       });
+      if (s.gravitationalWaves && s.showGwPanel) {
+        const src = sim.gwSource && sim.bodies.includes(sim.gwSource.a) && sim.bodies.includes(sim.gwSource.b) ? sim.gwSource : null;
+        this.gwPanel.update({
+          power: src ? sim.gwPower : 0,
+          radiatedEnergy: sim.radiatedEnergy,
+          source: src ? { names: `${src.a.name} + ${src.b.name}`, period: src.period } : null,
+        });
+      }
       this.refreshPanels();
       this.refreshBodyNav();
       this.updateHud();
@@ -910,7 +958,7 @@ export class App {
       if (this.statsAccum <= 0) {
         this.statsAccum = 0.25;
         sim.ensureAccelerations();
-        this.stats.update(computeStatistics(sim.bodies, sim.params.G, sim.params.softening), sim.params.dt, sim.params.relativity);
+        this.stats.update(computeStatistics(sim.bodies, sim.params.G, sim.params.softening), sim.params.dt, sim.params.relativity || sim.params.gravitationalWaves);
       }
     }
     this.autosaveAccum += realDt;

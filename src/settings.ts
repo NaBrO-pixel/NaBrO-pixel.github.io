@@ -10,6 +10,8 @@ export interface Settings {
   restitution: number;
   /** First post-Newtonian (general relativity) corrections and proper-time clocks. */
   relativity: boolean;
+  /** Gravitational radiation reaction: binaries lose energy to gravitational waves. */
+  gravitationalWaves: boolean;
   // time
   /** Simulated seconds per real second at 1x speed. */
   timeRate: number;
@@ -34,6 +36,8 @@ export interface Settings {
   forceScale: number; // m per N
   lowQuality: boolean;
   showStats: boolean;
+  /** Show the gravitational-wave monitor while gravitational waves are on. */
+  showGwPanel: boolean;
   /** Multiplier for mouse-wheel and pinch zoom speed (lower = gentler). */
   zoomSensitivity: number;
 }
@@ -47,6 +51,7 @@ export const DEFAULT_SETTINGS: Settings = {
   collisionMode: 'merge',
   restitution: 0.8,
   relativity: false,
+  gravitationalWaves: false,
   timeRate: 86400,
   speedMultiplier: 1,
   showGrid: true,
@@ -65,6 +70,7 @@ export const DEFAULT_SETTINGS: Settings = {
   forceScale: 1e-14,
   lowQuality: false,
   showStats: false,
+  showGwPanel: true,
   zoomSensitivity: COARSE_POINTER ? 0.45 : 0.8,
 };
 

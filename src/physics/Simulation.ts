@@ -1,7 +1,7 @@
 import { CelestialBody, type BodyDefinition, type BodyType, radiusFromVolume } from '../objects/CelestialBody';
 import { cloneDefinition } from '../objects/BodyFactory';
 import { C_LIGHT, G as G_CONST } from './constants';
-import { addPostNewtonianAccelerations, clockRate, computeAccelerations, potentialAt } from './GravityEngine';
+import { addPostNewtonianAccelerations, addRadiationReaction, clockRate, computeAccelerations, potentialAt, type GwSource } from './GravityEngine';
 import { velocityVerletStep } from './Integrator';
 import { CollisionSystem, closestApproachSq, type CollisionMode, type MergeEvent } from './CollisionSystem';
 import { cloneVec, isFiniteVec, type Vec3 } from './vector';
@@ -18,6 +18,8 @@ export interface SimulationParams {
   restitution: number;
   /** Adds first post-Newtonian (general-relativity) corrections and tracks each body's proper time. */
   relativity: boolean;
+  /** Gravitational radiation reaction (2.5PN): binaries lose energy to gravitational waves and spiral in. */
+  gravitationalWaves: boolean;
 }
 
 export const DEFAULT_PARAMS: SimulationParams = {
@@ -27,6 +29,7 @@ export const DEFAULT_PARAMS: SimulationParams = {
   collisionMode: 'merge',
   restitution: 0.8,
   relativity: false,
+  gravitationalWaves: false,
 };
 
 /** A body that went into one wormhole mouth and came out of the other. */
@@ -73,6 +76,11 @@ export class Simulation {
   onInstability: (() => void) | null = null;
   onTeleport: ((e: TeleportEvent) => void) | null = null;
 
+  /** Gravitational waves: total power at the start of the last step (W), energy radiated since t = 0 (J), strongest pair. */
+  gwPower = 0;
+  radiatedEnergy = 0;
+  gwSource: (GwSource & { a: CelestialBody; b: CelestialBody }) | null = null;
+
   private collisions = new CollisionSystem();
   private accDirty = true;
   private backup = new Float64Array(0);
@@ -89,7 +97,11 @@ export class Simulation {
       throw new Error('Restitution must be between 0 and 1.');
     const softChanged = p.softening !== undefined && p.softening !== this.params.softening;
     this.params = { ...this.params, ...p };
-    if (softChanged || p.G !== undefined || p.relativity !== undefined) this.accDirty = true;
+    if (softChanged || p.G !== undefined || p.relativity !== undefined || p.gravitationalWaves !== undefined) this.accDirty = true;
+    if (p.gravitationalWaves === false) {
+      this.gwPower = 0;
+      this.gwSource = null;
+    }
     if (p.collisionMode !== undefined) this.collisions.reset();
   }
 
@@ -168,6 +180,7 @@ export class Simulation {
   /** RESET: restores the initial configuration and sets simulated time to zero. */
   reset(): void {
     this.bodies = this.initialConfig.map((d) => new CelestialBody(cloneDefinition(d)));
+    this.resetGw();
     this.time = 0;
     this.stepCount = 0;
     this.accumulator = 0;
@@ -187,6 +200,13 @@ export class Simulation {
     this.running = false;
     this.collisions.reset();
     this.accDirty = true;
+    this.resetGw();
+  }
+
+  private resetGw(): void {
+    this.gwPower = 0;
+    this.radiatedEnergy = 0;
+    this.gwSource = null;
   }
 
   markDirty(): void {
@@ -204,6 +224,7 @@ export class Simulation {
     const { G, softening, relativity } = this.params;
     computeAccelerations(bodies, G, softening);
     if (relativity) addPostNewtonianAccelerations(bodies, G, C_LIGHT, softening);
+    if (this.params.gravitationalWaves) addRadiationReaction(bodies, G, C_LIGHT, softening);
   }
 
   /** dτ/dt of a body's own clock (weak-field approximation), whether or not relativity is on. */
@@ -216,7 +237,7 @@ export class Simulation {
    * Returns false if the step produced non-finite values (the step is undone in that case).
    */
   step(): boolean {
-    const { dt, relativity } = this.params;
+    const { dt, relativity, gravitationalWaves } = this.params;
     const bodies = this.bodies;
     if (bodies.length === 0) {
       this.time += dt;
@@ -236,7 +257,14 @@ export class Simulation {
     }
     // proper time uses the clock rates at the start of the step
     if (relativity) for (const b of bodies) b.properTime += dt * this.clockRateOf(b);
-    velocityVerletStep(bodies, dt, (bs) => this.computeAcc(bs), relativity);
+    if (gravitationalWaves) {
+      // measure (without applying) the power being radiated at the start of the step
+      const gw = addRadiationReaction(bodies, this.params.G, C_LIGHT, this.params.softening, false);
+      this.gwPower = gw.power;
+      this.radiatedEnergy += gw.power * dt;
+      this.gwSource = gw.source ? { ...gw.source, a: bodies[gw.source.i], b: bodies[gw.source.j] } : null;
+    }
+    velocityVerletStep(bodies, dt, (bs) => this.computeAcc(bs), relativity || gravitationalWaves);
 
     let finite = true;
     for (let i = 0; i < n && finite; i++) {

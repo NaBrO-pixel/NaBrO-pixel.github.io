@@ -85,7 +85,7 @@ export class StatisticsPanel {
     if (warn)
       notes.push(`⚠ Timestep (${formatDuration(dt)}) is large compared with the fastest dynamical time scale (~${formatDuration(s.minDynamicalTime)}). Reduce Δt in Settings for accurate close encounters.`);
     if (relativity)
-      notes.push('Relativity is on: the energy shown is the Newtonian energy, which relativistic orbits do not conserve exactly, so a small drift is expected. Momentum is still conserved.');
+      notes.push('Relativity or gravitational waves are on: the energy shown is the Newtonian energy, which is not exactly conserved then (gravitational waves carry energy away, so it decreases). Momentum is still conserved.');
     setText(this.warn, notes.join(' '));
   }
 }

@@ -161,3 +161,116 @@ export function clockRate(phi: number, speed: number, c: number): number {
   const x = 1 + (2 * phi) / (c * c) - (speed * speed) / (c * c);
   return x > 0 ? Math.sqrt(x) : 0;
 }
+
+/** The pair radiating the most gravitational-wave power in the last evaluation. */
+export interface GwSource {
+  /** Indices into the body array. */
+  i: number;
+  j: number;
+  /** Instantaneous radiated power of this pair (W, ≥ 0). */
+  power: number;
+  /** Separation (m) and Keplerian orbital period for that separation (s). */
+  separation: number;
+  period: number;
+}
+
+/**
+ * Adds gravitational radiation reaction (the 2.5 post-Newtonian, dissipative term of general
+ * relativity) to the accelerations, and returns the total radiated power and the strongest source.
+ *
+ * For every pair (relative orbit r = x_i − x_j, v = v_i − v_j, M = m_i + m_j, η = m_i m_j / M²,
+ * n = r/|r|, ṙ = n·v):
+ *
+ *   a_RR = (8/5) η (GM)² / (c⁵ r³) · [ (3v² + 17/3 · GM/r) ṙ n − (v² + 3 GM/r) v ]
+ *
+ * shared like the 1PN term (a_i += m_j/M a_RR, a_j −= m_i/M a_RR), so momentum is conserved.
+ * For a circular orbit it removes energy at exactly the quadrupole (Peters) rate
+ * P = (32/5) G⁴ m_i² m_j² M / (c⁵ r⁵), which makes binaries spiral in and merge.
+ */
+export function addRadiationReaction(
+  bodies: readonly MovingGravitatingBody[],
+  G: number,
+  c: number,
+  softening: number,
+  apply = true,
+): { power: number; source: GwSource | null } {
+  const n = bodies.length;
+  const eps2 = softening * softening;
+  const c5 = c * c * c * c * c;
+  let total = 0;
+  let best: GwSource | null = null;
+  for (let i = 0; i < n; i++) {
+    const bi = bodies[i];
+    for (let j = i + 1; j < n; j++) {
+      const bj = bodies[j];
+      const M = bi.mass + bj.mass;
+      if (!(M > 0)) continue;
+      const rx = bi.position.x - bj.position.x;
+      const ry = bi.position.y - bj.position.y;
+      const rz = bi.position.z - bj.position.z;
+      const r2 = rx * rx + ry * ry + rz * rz + eps2;
+      if (!(r2 > 0)) continue;
+      const r = Math.sqrt(r2);
+      const vx = bi.velocity.x - bj.velocity.x;
+      const vy = bi.velocity.y - bj.velocity.y;
+      const vz = bi.velocity.z - bj.velocity.z;
+      const v2 = vx * vx + vy * vy + vz * vz;
+      const rdot = (rx * vx + ry * vy + rz * vz) / r;
+      const GM = G * M;
+      const eta = (bi.mass * bj.mass) / (M * M);
+      const k = ((8 / 5) * eta * GM * GM) / (c5 * r2 * r);
+      const cn = (k * (3 * v2 + ((17 / 3) * GM) / r) * rdot) / r; // coefficient of r (= n·r)
+      const cv = -k * (v2 + (3 * GM) / r);
+      const ax = cn * rx + cv * vx;
+      const ay = cn * ry + cv * vy;
+      const az = cn * rz + cv * vz;
+      if (!Number.isFinite(ax + ay + az)) continue;
+      // power lost by the relative orbit: −μ v·a_RR (μ = reduced mass)
+      const mu = eta * M;
+      const power = Math.max(0, -mu * (vx * ax + vy * ay + vz * az));
+      total += power;
+      if (!best || power > best.power) best = { i, j, power, separation: r, period: 2 * Math.PI * Math.sqrt((r2 * r) / GM) };
+      if (!apply) continue;
+      const wi = bj.mass / M;
+      const wj = bi.mass / M;
+      bi.acceleration.x += ax * wi;
+      bi.acceleration.y += ay * wi;
+      bi.acceleration.z += az * wi;
+      bj.acceleration.x -= ax * wj;
+      bj.acceleration.y -= ay * wj;
+      bj.acceleration.z -= az * wj;
+    }
+  }
+  return { power: total, source: best };
+}
+
+/**
+ * Gravitational-wave strain seen by a distant observer on the +Z axis at distance D (quadrupole
+ * formula, transverse-traceless part): h+ = G/(c⁴D)·(Ï_xx − Ï_yy), h× = 2G/(c⁴D)·Ï_xy, with
+ * Ï_ij = Σ m (a_i x_j + 2 v_i v_j + x_i a_j) in the centre-of-mass frame.
+ */
+export function strainOnZAxis(bodies: readonly MovingGravitatingBody[], G: number, c: number, D: number): { plus: number; cross: number } {
+  let M = 0;
+  const X = { x: 0, y: 0 };
+  const V = { x: 0, y: 0 };
+  for (const b of bodies) {
+    M += b.mass;
+    X.x += b.mass * b.position.x;
+    X.y += b.mass * b.position.y;
+    V.x += b.mass * b.velocity.x;
+    V.y += b.mass * b.velocity.y;
+  }
+  if (!(M > 0)) return { plus: 0, cross: 0 };
+  X.x /= M; X.y /= M; V.x /= M; V.y /= M;
+  let ixx = 0, iyy = 0, ixy = 0;
+  for (const b of bodies) {
+    const x = b.position.x - X.x, y = b.position.y - X.y;
+    const vx = b.velocity.x - V.x, vy = b.velocity.y - V.y;
+    const ax = b.acceleration.x, ay = b.acceleration.y;
+    ixx += b.mass * (2 * ax * x + 2 * vx * vx);
+    iyy += b.mass * (2 * ay * y + 2 * vy * vy);
+    ixy += b.mass * (ax * y + 2 * vx * vy + x * ay);
+  }
+  const k = G / (c * c * c * c * D);
+  return { plus: k * (ixx - iyy), cross: 2 * k * ixy };
+}

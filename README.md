@@ -26,6 +26,12 @@ paid services.
   precess: the tests reproduce Mercury's 43″ per century (42.999″ measured) and ~9° per orbit near a 4-million-solar-mass
   black hole, within 1 % of 6πGM/(c²a(1−e²)). Each body also gets its own clock: v/c, the clock rate
   dτ/dt = √(1 + 2Φ/c² − v²/c²) and the accumulated proper time τ are shown in its properties.
+- **Gravitational waves (optional, Settings → Physics)**: adds the 2.5PN radiation-reaction force for every pair, so
+  orbits lose energy and spiral in. A circular binary radiates exactly the quadrupole (Peters) power, its separation
+  shrinks at the textbook rate, and a 36 + 29 M☉ binary (like GW150914) merges at the predicted time (within 1 %),
+  radiating about 3 M☉c². The *gravitational-wave monitor* (View menu) plots the strain h₊ a detector 100 Mpc away on
+  the +Z axis would record (the chirp), with wave frequency, peak strain, radiated power and total energy radiated.
+  In the viewport, rings expand at the speed of light from the strongest radiating pair, one per wave period.
 - Statistics: total mass, kinetic/potential/mechanical energy, linear and angular momentum, centre of mass, and drift since the last change.
 
 **Bodies**
@@ -69,7 +75,7 @@ paid services.
   with strict validation: imported files are only parsed as data, never executed.
 - Examples: Sun–Earth–Moon, inner solar system, binary star with planet, figure-eight three-body orbit,
   inclined orbits, a black hole with stars (one of them is swallowed), a relativistic rosette orbit around a
-  supermassive black hole, a wormhole between Earth's and a Mars-like orbit, and a 100-body disc.
+  supermassive black hole, a binary black hole merger driven by gravitational waves, a wormhole between Earth's and a Mars-like orbit, and a 100-body disc.
 
 **Interface**
 - Top bar (File / View / Settings / Help), a collapsible bodies list with search, a properties panel, a statistics
@@ -119,6 +125,7 @@ npm run test       # Vitest physics/unit tests
 | `BodyFactory.test.ts` | Scientific-notation parsing, density/radius, body at (1e8, 0, 0) (TEST 2), validation |
 | `BlackHole.test.ts` | Horizon radius 2GM/c², volume following mass, capture in every mode with conserved mass/momentum, swept capture, example run, save/load |
 | `Relativity.test.ts` | Mercury's 43″/century and strong-field precession vs 6πGM/(c²p), momentum conservation, exact Newtonian results with relativity off, clock rates (special and gravitational), proper time, rosette example |
+| `GravitationalWaves.test.ts` | Peters power, da/dt, merger time vs (5/256)c⁵a⁴/(G³m₁m₂M), energy balance, momentum conservation, strain amplitude and phase, off by default, save/load, merger example |
 | `Wormhole.test.ts` | Transport with relative velocity kept, swept detection, no collisions, unlinked mouths inert, save/load and broken links, RESET, example jump from 1 AU to ~1.6 AU |
 | `SaveManager.test.ts` | Save/load round trip of all properties and settings (TEST 10), localStorage slots, rejecting malformed or malicious files |
 
@@ -180,15 +187,20 @@ tests/                    Vitest unit tests
   fixed Δt needs Δt to be small compared with the fastest orbit. The statistics panel warns when Δt looks too large.
 - **Trajectories** are in the inertial frame (a followed body's trail is not drawn relative to it). Points are stored
   when the direction of motion has turned by 0.5°, and at least every 100 steps.
-- **Relativity** is 1PN only: no light bending or lensing, no gravitational waves or inspiral, no higher orders, and
+- **Relativity** is 1PN only: no light bending or lensing, no higher orders (gravitational waves are a separate option), and
   the per-pair terms omit corrections of order m₁m₂/(m₁+m₂)². It is accurate while v ≪ c and r ≫ GM/c²; very close
   to a black hole (where speeds approach c) it is only qualitative. The velocity-dependent force is integrated with a
   predicted velocity, so that step is no longer exactly symplectic. Off by default, so plain Newtonian runs are unchanged.
+- **Gravitational waves** use the leading-order (2.5PN) radiation reaction and quadrupole strain only. The merger is
+  the moment the horizons touch: there is no plunge or ringdown waveform, and the radiated energy is not subtracted
+  from the remnant's mass. With Relativity on as well, an inspiral is right until the last few orbits, but the final
+  plunge (below ~4GM/c²) is not reliable and can fling the bodies apart. The strain is computed for one observer on the
+  +Z axis, and the radiation is not delayed by the travel time to the observer. Off by default.
 - **Wormholes** are not established physics: general relativity has wormhole solutions, but none is known to exist or
   to be traversable. The jump is a game mechanic: it conserves neither momentum nor energy, and a body's trail
   restarts at the exit.
-- **Black holes** use the same gravity as everything else (Newtonian, plus 1PN when Relativity is on): no light
-  bending or gravitational waves, and no tidal disruption; a star touching the horizon is swallowed whole.
+- **Black holes** use the same gravity as everything else (Newtonian, plus 1PN and radiation reaction when those are on):
+  no light bending, and no tidal disruption; a star touching the horizon is swallowed whole.
   The disc and photon ring are decoration only.
 - **Merging** gives the new body the name and colour of the heavier body, and the trails of the original bodies are removed.
 - Bodies added at t > 0 use their state at creation as their initial condition for RESET.
