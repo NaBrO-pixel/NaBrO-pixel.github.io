@@ -1,11 +1,13 @@
 import { cloneVec, length, lengthSq, vec3, type Vec3 } from '../physics/vector';
+import { C_LIGHT, G } from '../physics/constants';
 
-export type BodyType = 'planet' | 'star' | 'moon' | 'custom';
-export const BODY_TYPES: BodyType[] = ['planet', 'star', 'moon', 'custom'];
+export type BodyType = 'planet' | 'star' | 'moon' | 'blackhole' | 'custom';
+export const BODY_TYPES: BodyType[] = ['planet', 'star', 'moon', 'blackhole', 'custom'];
 export const BODY_TYPE_LABELS: Record<BodyType, string> = {
   planet: 'Planet',
   star: 'Star',
   moon: 'Moon',
+  blackhole: 'Black Hole',
   custom: 'Custom Body',
 };
 
@@ -34,6 +36,24 @@ export function densityOf(mass: number, volume: number): number {
 /** Radius of a sphere with the given volume: r = (3V / 4pi)^(1/3) (m). */
 export function radiusFromVolume(volume: number): number {
   return Math.cbrt((3 * volume) / (4 * Math.PI));
+}
+
+/** Schwarzschild (event-horizon) radius r_s = 2GM/c² (m). */
+export function schwarzschildRadius(mass: number): number {
+  return (2 * G * mass) / (C_LIGHT * C_LIGHT);
+}
+
+/** Volume enclosed by the event horizon of a black hole of the given mass (m^3). */
+export function blackHoleVolume(mass: number): number {
+  return volumeFromRadius(schwarzschildRadius(mass));
+}
+
+/**
+ * Black holes have no free volume: their size is the event horizon, fixed by the mass.
+ * Returns the definition's volume, or the horizon volume for a black hole.
+ */
+export function consistentVolume(type: BodyType, mass: number, volume: number): number {
+  return type === 'blackhole' && mass > 0 && Number.isFinite(mass) ? blackHoleVolume(mass) : volume;
 }
 
 /** Volume of a sphere with the given radius: V = 4/3 pi r^3 (m^3). */
@@ -72,8 +92,8 @@ export class CelestialBody {
     this.type = def.type;
     this.color = def.color;
     this.mass = def.mass;
-    this.volume = def.volume;
-    this.radius = radiusFromVolume(def.volume);
+    this.volume = consistentVolume(def.type, def.mass, def.volume);
+    this.radius = radiusFromVolume(this.volume);
     this.position = cloneVec(def.position);
     this.velocity = cloneVec(def.velocity);
     this.prevPosition = cloneVec(def.position);
@@ -87,8 +107,12 @@ export class CelestialBody {
   }
 
   setVolume(volume: number): void {
-    this.volume = volume;
-    this.radius = radiusFromVolume(volume);
+    this.volume = consistentVolume(this.type, this.mass, volume);
+    this.radius = radiusFromVolume(this.volume);
+  }
+
+  get isBlackHole(): boolean {
+    return this.type === 'blackhole';
   }
 
   get speed(): number {

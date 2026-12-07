@@ -303,7 +303,7 @@ export class App {
     const getPos = () => this.bodyRenderer.renderState.get(id)?.position.clone() ?? new THREE.Vector3(b.position.x, b.position.y, b.position.z);
     // Frame the body by its true size (not its enlarged minimum-pixel marker), so "go to" really
     // brings it close: the body fills roughly a fifth of the view height.
-    this.scene.camera.focus(getPos, Math.max(b.radius * 12, 1));
+    this.scene.camera.focus(getPos, Math.max(b.radius * (b.isBlackHole ? 45 : 12), 1));
     this.refreshPanels(true);
   }
 

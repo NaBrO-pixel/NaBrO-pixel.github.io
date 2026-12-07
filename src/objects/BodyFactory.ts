@@ -1,4 +1,4 @@
-import { CelestialBody, type BodyDefinition, type BodyType, BODY_TYPES } from './CelestialBody';
+import { CelestialBody, blackHoleVolume, type BodyDefinition, type BodyType, BODY_TYPES } from './CelestialBody';
 import { cloneVec, isFiniteVec } from '../physics/vector';
 
 let idCounter = 0;
@@ -79,6 +79,8 @@ export const BODY_PRESETS: BodyPreset[] = [
   { label: 'Jupiter-like planet', type: 'planet', mass: 1.898e27, volume: 1.4313e24, color: '#d9a066' },
   { label: 'Mars-like planet', type: 'planet', mass: 6.417e23, volume: 1.6318e20, color: '#d0603a' },
   { label: 'Moon-like moon', type: 'moon', mass: 7.342e22, volume: 2.1958e19, color: '#c8c8c8' },
+  { label: 'Stellar black hole (10 M☉)', type: 'blackhole', mass: 1.989e31, volume: blackHoleVolume(1.989e31), color: '#ff9a3c' },
+  { label: 'Supermassive black hole (4×10⁶ M☉)', type: 'blackhole', mass: 8.26e36, volume: blackHoleVolume(8.26e36), color: '#ffb35c' },
   { label: 'Small asteroid', type: 'custom', mass: 1e15, volume: 4.2e11, color: '#9a8f80' },
 ];
 
@@ -86,5 +88,6 @@ export const DEFAULT_COLORS: Record<BodyType, string> = {
   planet: '#4f8fe6',
   star: '#ffd27a',
   moon: '#c8c8c8',
+  blackhole: '#ff9a3c',
   custom: '#b48cff',
 };

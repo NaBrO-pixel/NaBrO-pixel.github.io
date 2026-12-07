@@ -358,3 +358,5 @@ body.left-collapsed .hud { left: calc(var(--gap) + 118px); }
 .edit-form .vec-row .field { display: grid; grid-template-columns: 16px 1fr; align-items: center; column-gap: 6px; }
 .edit-form .vec-row .field-error { grid-column: 2; }
 .edit-form .vec-row .input { font-size: 12.5px; padding: 6px 8px; letter-spacing: 0; }
+.input.locked { opacity: 0.65; cursor: not-allowed; background: rgba(255,255,255,0.02); }
+.bh-note { margin-top: 6px; color: #ffb877; }

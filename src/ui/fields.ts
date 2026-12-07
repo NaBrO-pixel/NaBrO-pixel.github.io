@@ -1,4 +1,5 @@
 import { parseNumber } from '../objects/BodyFactory';
+import { blackHoleVolume } from '../objects/CelestialBody';
 import type { Vec3 } from '../physics/vector';
 import { h } from './dom';
 import { formatInput } from './format';
@@ -121,4 +122,26 @@ export function speedControl(vel: VecField): { el: HTMLElement; refresh(): void 
   );
   refresh();
   return { el, refresh };
+}
+
+/**
+ * Keeps a volume field consistent with the body type: for a black hole the volume is the
+ * event-horizon sphere (r = 2GM/c²), computed from the mass and not editable.
+ * Returns a note element to place under the physical properties, and a refresh function.
+ */
+export function bindBlackHoleVolume(type: HTMLSelectElement, mass: NumberField, volume: NumberField, onChange: () => void): { note: HTMLElement; refresh(): void } {
+  const note = h('div', { class: 'hint bh-note' },
+    'Black hole: the radius is the event horizon r = 2GM/c², set by the mass. Anything that reaches it is swallowed, in every collision mode. Gravity stays Newtonian (no relativity).');
+  const refresh = () => {
+    const bh = type.value === 'blackhole';
+    volume.input.readOnly = bh;
+    volume.input.classList.toggle('locked', bh);
+    note.hidden = !bh;
+    const m = mass.value();
+    if (bh && m > 0) volume.set(blackHoleVolume(m));
+    onChange();
+  };
+  type.addEventListener('change', refresh);
+  mass.input.addEventListener('input', refresh);
+  return { note, refresh };
 }

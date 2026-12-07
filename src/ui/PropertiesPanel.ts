@@ -1,7 +1,7 @@
 import { BODY_TYPES, BODY_TYPE_LABELS, densityOf, radiusFromVolume, type BodyType, type CelestialBody } from '../objects/CelestialBody';
 import type { BodyPatch } from '../physics/Simulation';
 import { clear, h, icon, setText } from './dom';
-import { numberField, readRow, speedControl, vecField } from './fields';
+import { bindBlackHoleVolume, numberField, readRow, speedControl, vecField } from './fields';
 import { formatNumber } from './format';
 
 export interface PropertiesCallbacks {
@@ -151,7 +151,7 @@ export class PropertiesPanel {
         ['mass', 'Mass'],
         ['volume', 'Volume'],
         ['density', 'Density'],
-        ['radius', 'Radius'],
+        ['radius', b.type === 'blackhole' ? 'Event horizon r = 2GM/c²' : 'Radius'],
       ]),
       section('Position (m)', [
         ['px', 'X'],
@@ -241,7 +241,8 @@ export class PropertiesPanel {
     };
     mass.input.addEventListener('input', updDerived);
     volume.input.addEventListener('input', updDerived);
-    updDerived();
+    const bh = bindBlackHoleVolume(type, mass, volume, updDerived);
+    bh.refresh();
     const pos = vecField('Position', 'm', b.position);
     const vel = vecField('Velocity', 'm/s', b.velocity);
     const speedCtl = speedControl(vel);
@@ -290,6 +291,7 @@ export class PropertiesPanel {
       h('div', { class: 'row-2' }, h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Type'), type), h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Colour'), color)),
       h('div', { class: 'row-2' }, mass.el, volume.el),
       derived,
+      bh.note,
       pos.el,
       vel.el,
       speedCtl.el,

@@ -24,11 +24,16 @@ paid services.
 - Statistics: total mass, kinetic/potential/mechanical energy, linear and angular momentum, centre of mass, and drift since the last change.
 
 **Bodies**
-- **+ CREATE BODY** panel with name, type (Planet/Star/Moon/Custom), colour, X/Y/Z position (m), mass (kg),
+- **+ CREATE BODY** panel with name, type (Planet/Star/Moon/Black Hole/Custom), colour, X/Y/Z position (m), mass (kg),
   volume (m³) and initial velocity (m/s). Density = m/V and radius = (3V/4π)^{1/3} update live.
   Inputs accept scientific notation (`5.972e24`, `1.5×10^11`) and are validated.
 - **Interactive placement**: choose the XY, XZ or YZ plane (at any offset), click in the viewport, see a
   preview with coordinates and guide lines, adjust the numbers, then confirm.
+- **Black holes**: choose the *Black Hole* type or a preset (10 M☉ stellar, 4×10⁶ M☉ supermassive). The size is the
+  event horizon r = 2GM/c², set by the mass (the volume field is locked and follows the mass, also when editing).
+  Anything that reaches the horizon is swallowed in every collision mode: mass and momentum are conserved and the
+  horizon grows. Because horizons are tiny, capture uses the closest approach during each step, so fast bodies
+  cannot skip past it. Black holes are drawn as a black core with an accretion disc and photon ring.
 - Orbit helper: computes the circular-orbit velocity around any existing body.
 - **Speed |v| control** in the creation and edit forms: type a speed in m/s or use ×0.5 / ×0.9 / ×1.1 / ×2 / Stop; the velocity is rescaled and keeps its direction.
 - Select, rename, recolour, edit mass/volume/position/velocity (the simulation pauses for edits; resetting the
@@ -54,7 +59,7 @@ paid services.
 - Autosave to `localStorage`, with a recovery offer on the next visit. Named saves in the browser. JSON export and import
   with strict validation: imported files are only parsed as data, never executed.
 - Examples: Sun–Earth–Moon, inner solar system, binary star with planet, figure-eight three-body orbit,
-  inclined orbits, and a 100-body disc.
+  inclined orbits, a black hole with stars (one of them is swallowed), and a 100-body disc.
 
 **Interface**
 - Top bar (File / View / Settings / Help), a collapsible bodies list with search, a properties panel, a statistics
@@ -102,6 +107,7 @@ npm run test       # Vitest physics/unit tests
 | `CollisionSystem.test.ts` | Pass-through, merge, bounce, restitution, no repeated processing, in-simulation merge and bounce (TEST 13) |
 | `Statistics.test.ts` | Energies, momentum, angular momentum, centre of mass, softened potential |
 | `BodyFactory.test.ts` | Scientific-notation parsing, density/radius, body at (1e8, 0, 0) (TEST 2), validation |
+| `BlackHole.test.ts` | Horizon radius 2GM/c², volume following mass, capture in every mode with conserved mass/momentum, swept capture, example run, save/load |
 | `SaveManager.test.ts` | Save/load round trip of all properties and settings (TEST 10), localStorage slots, rejecting malformed or malicious files |
 
 Manual checks in the browser:
@@ -162,5 +168,8 @@ tests/                    Vitest unit tests
   fixed Δt needs Δt to be small compared with the fastest orbit. The statistics panel warns when Δt looks too large.
 - **Trajectories** are in the inertial frame (a followed body's trail is not drawn relative to it). Points are stored
   when the direction of motion has turned by 0.5°, and at least every 100 steps.
+- **Black holes** use the same Newtonian gravity as everything else: no relativity (no light bending, time dilation,
+  precession or gravitational waves) and no tidal disruption; a star touching the horizon is swallowed whole.
+  The disc and photon ring are decoration only.
 - **Merging** gives the new body the name and colour of the heavier body, and the trails of the original bodies are removed.
 - Bodies added at t > 0 use their state at creation as their initial condition for RESET.

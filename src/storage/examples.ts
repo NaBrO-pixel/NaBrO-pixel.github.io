@@ -1,7 +1,7 @@
 import { Simulation } from '../physics/Simulation';
 import { G } from '../physics/constants';
 import { DEFAULT_SETTINGS, type Settings } from '../settings';
-import type { BodyDefinition } from '../objects/CelestialBody';
+import { blackHoleVolume, type BodyDefinition } from '../objects/CelestialBody';
 import type { SaveData } from './SaveManager';
 import { snapshotSimulation } from './serialize';
 
@@ -131,6 +131,26 @@ export const EXAMPLES: Example[] = [
         defs.push(body(`Planet ${deg}°`, 'planet', cols[i], 5.972e24, 1.08321e21, [r, 0, 0], [0, v * Math.cos(inc), v * Math.sin(inc)]));
       });
       return build('Inclined orbits', zeroMomentum(defs), { timestep: 1800, timeRate: 86400 * 8 });
+    },
+  },
+  {
+    name: 'Black hole with stars',
+    description:
+      'A 10-solar-mass black hole with two stars in stable orbits and a red dwarf on a plunging orbit that is swallowed at the event horizon.',
+    build: () => {
+      const M = 10 * SUN.mass;
+      const r1 = 0.5 * AU;
+      const r2 = 1.2 * AU;
+      const inc = (20 * Math.PI) / 180;
+      const v2 = vc(M, r2);
+      const defs = [
+        body('Black hole', 'blackhole', '#ff9a3c', M, blackHoleVolume(M), [0, 0, 0], [0, 0, 0]),
+        body('Blue star', 'star', '#9cc8ff', SUN.mass, SUN.volume, [r1, 0, 0], [0, vc(M, r1), 0]),
+        body('Yellow star', 'star', '#ffd27a', 0.8 * SUN.mass, 0.7 * SUN.volume, [-r2, 0, 0], [0, -v2 * Math.cos(inc), v2 * Math.sin(inc)]),
+        // Starts above the orbital plane, almost at rest: it plunges straight in and is swallowed.
+        body('Doomed red dwarf', 'star', '#ff6a4a', 0.3 * SUN.mass, 4.1e25, [0, 0, 0.35 * AU], [5000, 0, 0]),
+      ];
+      return build('Black hole with stars', zeroMomentum(defs), { timestep: 300, timeRate: 86400, collisionMode: 'merge' });
     },
   },
   {

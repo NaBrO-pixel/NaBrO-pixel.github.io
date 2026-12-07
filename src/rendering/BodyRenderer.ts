@@ -2,12 +2,15 @@ import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import type { CelestialBody } from '../objects/CelestialBody';
 import type { CameraController } from './CameraController';
-import { glowTexture, ringTexture } from './textures';
+import { accretionDiskTexture, glowTexture, photonRingTexture, ringTexture } from './textures';
 
 interface BodyVisual {
   mesh: THREE.Mesh;
   material: THREE.MeshStandardMaterial | THREE.MeshBasicMaterial;
   glow: THREE.Sprite | null;
+  /** Black holes only: accretion disc (in the XY plane) and camera-facing photon ring. */
+  disk: THREE.Mesh | null;
+  photon: THREE.Sprite | null;
   label: CSS2DObject;
   labelText: HTMLSpanElement;
   type: CelestialBody['type'];
@@ -27,6 +30,8 @@ export class BodyRenderer {
   private visuals = new Map<string, BodyVisual>();
   private geomHigh = new THREE.SphereGeometry(1, 48, 32);
   private geomLow = new THREE.SphereGeometry(1, 20, 14);
+  private diskGeom = new THREE.PlaneGeometry(2, 2, 24, 24); // subdivided: keeps log-depth interpolation accurate
+  private clock = new THREE.Clock();
   private lowQuality = false;
   private selection: THREE.Sprite;
   private starLights: THREE.PointLight[] = [];
@@ -63,9 +68,10 @@ export class BodyRenderer {
 
   private createVisual(body: CelestialBody): BodyVisual {
     const color = new THREE.Color(body.color);
+    const bh = body.type === 'blackhole';
     const material =
-      body.type === 'star'
-        ? new THREE.MeshBasicMaterial({ color })
+      body.type === 'star' || bh
+        ? new THREE.MeshBasicMaterial({ color: bh ? 0x000000 : color })
         : new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0, emissive: color.clone().multiplyScalar(0.05) });
     const mesh = new THREE.Mesh(this.lowQuality ? this.geomLow : this.geomHigh, material);
     mesh.userData.bodyId = body.id;
@@ -76,6 +82,20 @@ export class BodyRenderer {
       );
       glow.userData.isGlow = true;
       this.group.add(glow);
+    }
+    let disk: THREE.Mesh | null = null;
+    let photon: THREE.Sprite | null = null;
+    if (bh) {
+      disk = new THREE.Mesh(
+        this.diskGeom,
+        new THREE.MeshBasicMaterial({ map: accretionDiskTexture(), color, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }),
+      );
+      disk.rotation.x = 0.35; // slightly tilted so the disc reads as a disc from the default top-down view
+      this.group.add(disk);
+      photon = new THREE.Sprite(
+        new THREE.SpriteMaterial({ map: photonRingTexture(), color: color.clone().lerp(new THREE.Color(0xffffff), 0.45), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }),
+      );
+      this.group.add(photon);
     }
     const div = document.createElement('div');
     div.className = 'body-label';
@@ -88,7 +108,7 @@ export class BodyRenderer {
     label.center.set(-0.08, 1.15);
     mesh.add(label);
     this.group.add(mesh);
-    return { mesh, material, glow, label, labelText: text, type: body.type, color: body.color, name: body.name };
+    return { mesh, material, glow, disk, photon, label, labelText: text, type: body.type, color: body.color, name: body.name };
   }
 
   private disposeVisual(v: BodyVisual): void {
@@ -99,6 +119,14 @@ export class BodyRenderer {
     if (v.glow) {
       this.group.remove(v.glow);
       v.glow.material.dispose();
+    }
+    if (v.disk) {
+      this.group.remove(v.disk);
+      (v.disk.material as THREE.Material).dispose();
+    }
+    if (v.photon) {
+      this.group.remove(v.photon);
+      v.photon.material.dispose();
     }
   }
 
@@ -126,7 +154,9 @@ export class BodyRenderer {
       if (v.color !== b.color) {
         v.color = b.color;
         const c = new THREE.Color(b.color);
-        v.material.color.copy(c);
+        if (v.type !== 'blackhole') v.material.color.copy(c);
+        if (v.disk) (v.disk.material as THREE.MeshBasicMaterial).color.copy(c);
+        if (v.photon) v.photon.material.color.copy(c).lerp(new THREE.Color(0xffffff), 0.45);
         if (v.material instanceof THREE.MeshStandardMaterial) v.material.emissive.copy(c).multiplyScalar(0.05);
         if (v.glow) v.glow.material.color.copy(c);
         (v.label.element.firstChild as HTMLElement).style.background = b.color;
@@ -148,6 +178,7 @@ export class BodyRenderer {
     selectedId: string | null,
   ): void {
     const tmp = new THREE.Vector3();
+    const spin = this.clock.getElapsedTime() * 0.6;
     const stars: { b: CelestialBody; p: THREE.Vector3 }[] = [];
     for (const b of bodies) {
       const v = this.visuals.get(b.id);
@@ -160,6 +191,16 @@ export class BodyRenderer {
       v.mesh.position.copy(tmp);
       v.mesh.scale.setScalar(r);
       v.label.visible = showLabels;
+      if (v.disk && v.photon) {
+        v.disk.position.copy(tmp);
+        v.disk.rotation.z = -spin;
+        // True scale: disc inner edge ≈ 3 r_s (innermost stable orbit), ring ≈ 2.6 r_s (shadow).
+        // When the horizon is drawn enlarged to stay visible, keep the decoration compact.
+        const enlarged = b.radius < minR;
+        v.disk.scale.setScalar(r * (enlarged ? 5 : 12));
+        v.photon.position.copy(tmp);
+        v.photon.scale.setScalar(r * (enlarged ? 3.2 : 7.2));
+      }
       if (v.glow) {
         v.glow.position.copy(tmp);
         v.glow.scale.setScalar(r * 5);

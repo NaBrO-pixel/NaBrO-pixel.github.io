@@ -4,7 +4,7 @@ import type { PlacementPlane } from '../rendering/PlacementController';
 import { G } from '../physics/constants';
 import type { Vec3 } from '../physics/vector';
 import { h, icon } from './dom';
-import { numberField, speedControl, vecField } from './fields';
+import { bindBlackHoleVolume, numberField, speedControl, vecField } from './fields';
 import { formatNumber } from './format';
 
 export interface CreationCallbacks {
@@ -43,6 +43,7 @@ export class CreationPanel {
   private orbitMsg: HTMLElement;
   private error: HTMLElement;
   private counter = 1;
+  private bh!: { note: HTMLElement; refresh(): void };
   isOpen = false;
   picking = false;
 
@@ -65,12 +66,13 @@ export class CreationPanel {
       this.colorInput.value = p.color;
       this.mass.set(p.mass);
       this.volume.set(p.volume);
-      this.updateDerived();
+      this.bh.refresh();
     });
 
     this.densityOut = h('span', { class: 'mono' });
     this.radiusOut = h('span', { class: 'mono' });
     for (const f of [this.mass, this.volume]) f.input.addEventListener('input', () => this.updateDerived());
+    this.bh = bindBlackHoleVolume(this.typeSelect, this.mass, this.volume, () => this.updateDerived());
     for (const f of this.pos.fields) f.input.addEventListener('input', () => this.updatePreview());
 
     this.planeSelect = h('select', { class: 'input', 'aria-label': 'Placement plane' }, h('option', { value: 'XY' }, 'XY plane'), h('option', { value: 'XZ' }, 'XZ plane'), h('option', { value: 'YZ' }, 'YZ plane'));
@@ -122,6 +124,7 @@ export class CreationPanel {
         h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Preset (optional)'), this.presetSelect),
         h('div', { class: 'row-2' }, this.mass.el, this.volume.el),
         h('div', { class: 'derived' }, h('div', {}, 'Density ', this.densityOut), h('div', {}, 'Radius ', this.radiusOut)),
+        this.bh.note,
       ),
       h('section', { class: 'form-section' }, h('h4', {}, 'Initial velocity'),
         this.vel.el,
@@ -160,7 +163,7 @@ export class CreationPanel {
     this.vel.set({ x: 0, y: 0, z: 0 });
     this.speedCtl.refresh();
     this.orbitMsg.textContent = '';
-    this.updateDerived();
+    this.bh.refresh();
     this.error.textContent = '';
     this.refreshOrbitTargets();
     this.updatePreview();

@@ -95,7 +95,7 @@ export class Simulation {
     if (this.bodies.some((b) => b.id === def.id)) throw new Error(`Duplicate body id ${def.id}`);
     const body = new CelestialBody(def);
     this.bodies.push(body);
-    this.initialConfig.push(cloneDefinition(def));
+    this.initialConfig.push(cloneDefinition(def, { volume: body.volume }));
     this.accDirty = true;
     return body;
   }
@@ -127,6 +127,7 @@ export class Simulation {
     if (patch.trailVisible !== undefined) body.trailVisible = patch.trailVisible;
     if (patch.mass !== undefined) body.mass = patch.mass;
     if (patch.volume !== undefined) body.setVolume(patch.volume);
+    else if (body.isBlackHole) body.setVolume(body.volume); // horizon follows the mass
     if (patch.position) {
       body.position = cloneVec(patch.position);
       body.prevPosition = cloneVec(patch.position);
@@ -138,7 +139,7 @@ export class Simulation {
       if (patch.color !== undefined) init.color = patch.color;
       if (patch.trailVisible !== undefined) init.trailVisible = patch.trailVisible;
       if (patch.mass !== undefined) init.mass = patch.mass;
-      if (patch.volume !== undefined) init.volume = patch.volume;
+      init.volume = body.volume;
     }
     if (updateInitial) {
       if (patch.position) {

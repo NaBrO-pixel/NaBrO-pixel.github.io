@@ -30,13 +30,15 @@ export function mergeBodies(a: CelestialBody, b: CelestialBody, id: string = cre
   const m = a.mass + b.mass;
   const wa = a.mass / m;
   const wb = b.mass / m;
-  const primary = a.mass >= b.mass ? a : b;
+  // A black hole always survives a merger (the more massive one if both are black holes).
+  const primary = a.isBlackHole !== b.isBlackHole ? (a.isBlackHole ? a : b) : a.mass >= b.mass ? a : b;
   const merged = new CelestialBody({
     id,
     name: primary.name,
     type: primary.type,
     color: primary.color,
     mass: m,
+    // Volume is conserved, except for a black hole, whose horizon is set by the new mass.
     volume: a.volume + b.volume,
     // centre of mass position
     position: {
@@ -124,6 +126,29 @@ export function bounceBodies(a: CelestialBody, b: CelestialBody, restitution: nu
 }
 
 /**
+ * Smallest squared separation of two bodies during the last step, assuming straight-line
+ * relative motion from their previous to their current positions.
+ */
+export function closestApproachSq(a: CelestialBody, b: CelestialBody): number {
+  const p0x = b.prevPosition.x - a.prevPosition.x;
+  const p0y = b.prevPosition.y - a.prevPosition.y;
+  const p0z = b.prevPosition.z - a.prevPosition.z;
+  const p1x = b.position.x - a.position.x;
+  const p1y = b.position.y - a.position.y;
+  const p1z = b.position.z - a.position.z;
+  const dx = p1x - p0x;
+  const dy = p1y - p0y;
+  const dz = p1z - p0z;
+  const dd = dx * dx + dy * dy + dz * dz;
+  let t = dd > 0 ? -(p0x * dx + p0y * dy + p0z * dz) / dd : 1;
+  t = Math.min(1, Math.max(0, t));
+  const cx = p0x + dx * t;
+  const cy = p0y + dy * t;
+  const cz = p0z + dz * t;
+  return cx * cx + cy * cy + cz * cz;
+}
+
+/**
  * Detects overlapping spheres (using their real physical radii) and resolves them according
  * to the collision mode. A pair is processed once when it starts overlapping; it is not processed
  * again until it has separated, preventing repeated handling of the same overlap.
@@ -137,7 +162,8 @@ export class CollisionSystem {
 
   process(bodies: CelestialBody[], mode: CollisionMode, restitution: number): CollisionResult {
     const result: CollisionResult = { bodies, merges: [], bounces: 0, changed: false };
-    if (mode === 'pass' || bodies.length < 2) {
+    const anyBlackHole = bodies.some((b) => b.isBlackHole);
+    if ((mode === 'pass' && !anyBlackHole) || bodies.length < 2) {
       this.overlapping.clear();
       return result;
     }
@@ -156,9 +182,17 @@ export class CollisionSystem {
         const dy = b.position.y - a.position.y;
         const dz = b.position.z - a.position.z;
         const rs = a.radius + b.radius;
-        if (dx * dx + dy * dy + dz * dz >= rs * rs) continue;
+        const absorb = a.isBlackHole || b.isBlackHole;
+        if (absorb) {
+          // Event-horizon capture happens in every collision mode. The horizon is tiny, so test the
+          // closest approach during the last step (swept), not just the end positions.
+          if (closestApproachSq(a, b) >= rs * rs) continue;
+        } else {
+          if (mode === 'pass') continue;
+          if (dx * dx + dy * dy + dz * dz >= rs * rs) continue;
+        }
         const key = pairKey(a, b);
-        if (mode === 'merge') {
+        if (absorb || mode === 'merge') {
           const merged = mergeBodies(a, b);
           removed.add(a);
           removed.add(b);
