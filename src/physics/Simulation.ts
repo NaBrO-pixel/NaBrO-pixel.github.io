@@ -4,7 +4,7 @@ import { C_LIGHT, G as G_CONST } from './constants';
 import { addRadiationReaction, addSpinOrbitAccelerations, precessSpins, clockRate, computeAccelerations, computeRelativisticAccelerations, potentialAt, strainOnZAxis, type GwSource } from './GravityEngine';
 import { velocityVerletStep } from './Integrator';
 import { kerrRingdown, mergerRemnant } from './Kerr';
-import { CollisionSystem, DEFAULT_COLLISION_MODE, closestApproachSq, type CollisionMode, type MergeEvent } from './CollisionSystem';
+import { CollisionSystem, DEFAULT_COLLISION_MODE, closestApproachSq, type CollisionMode, type FragmentationEvent, type MergeEvent } from './CollisionSystem';
 import { cloneVec, isFiniteVec, type Vec3 } from './vector';
 
 export interface Ringdown {
@@ -103,6 +103,8 @@ export class Simulation {
   params: SimulationParams;
 
   onMerge: ((e: MergeEvent) => void) | null = null;
+  /** A planetary collision that did not merge (hit-and-run, partial accretion, erosion, disruption). */
+  onFragment: ((e: FragmentationEvent) => void) | null = null;
   onInstability: (() => void) | null = null;
   onTeleport: ((e: TeleportEvent) => void) | null = null;
 
@@ -472,10 +474,11 @@ export class Simulation {
     this.time += h;
 
     const res = this.collisions.process(this.bodies, this.params.collisionMode, this.params.restitution, h, this.params.relativity ? { G: this.params.G, c: C_LIGHT } : undefined);
-    if (res.merges.length > 0) {
+    if (res.merges.length > 0 || res.fragmentations.length > 0) {
       this.bodies = res.bodies;
       if (this.params.gravitationalWaves) for (const m of res.merges) this.blackHoleMerger(m);
       for (const m of res.merges) this.onMerge?.(m);
+      for (const f of res.fragmentations) this.onFragment?.(f);
     }
     const teleported = this.processWormholes();
     if (res.changed || teleported) {

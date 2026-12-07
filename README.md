@@ -19,10 +19,11 @@ paid services.
   G = 6.67430 × 10⁻¹¹ m³ kg⁻¹ s⁻². Every body pulls on every other body; there is no fixed central star.
 - **Velocity Verlet** integration with a **fixed timestep and accumulator**, so results do not depend on the frame rate.
 - Configurable timestep Δt and softening length ε. Non-finite values are detected: the bad step is undone and the simulation pauses.
-- Collisions default to **Merge**, the realistic mode for planets and stars: two bodies become one body once their
+- Collisions default to **Merge**, the realistic mode for planets and stars. When two planets touch, the outcome is
+  decided from the impact (see *Collision outcomes* below). Merging bodies become one body once their
   cross-sections overlap by at least **17 %** of the smaller body's cross-sectional area πr² (the lens-shaped overlap
   of the two discs seen side-on, in the plane through both centres, which is the view showing the least overlap; for
-  two equal bodies of radius r this is at a centre separation of 1.44r). Bodies that only graze each other pass on. The merged body
+  two equal bodies of radius r this is at a centre separation of 1.44r). The merged body
   takes the heavier one's name, type and colour (a black hole always survives), conserving mass, volume, linear momentum and
   the centre of mass, and its gravity is recomputed in the same step. **Bounce** (impulse with configurable
   restitution) is a simplified experimental mode, since planets and stars do not bounce like rigid spheres, and
@@ -38,12 +39,25 @@ paid services.
   catastrophic-disruption threshold Q*'_RD (corrected for mass ratio and, through the interacting mass, impact angle),
   M_lr/M_tot = 1 − Q_R/(2Q*'_RD) and a power law beyond 1.8 Q*'_RD. The outcome is one of complete merger (accretion),
   partial accretion, hit-and-run (grazing, b > R_t/(R_t + R_p)), erosion, catastrophic or super-catastrophic disruption,
-  with the predicted largest remnant; the merge message reports it. A Mars-mass body hitting the proto-Earth at the
-  escape speed at 45° (the Moon-forming impact) is a merger; the same at 3 v_esc is hit-and-run. Every outcome is
-  currently **resolved** as a complete merger: the scaling laws give the largest remnant but not the full set of
-  fragments, so ORBIT does not invent debris. Resolvers for the other outcomes can be registered
-  (`RESOLVERS` in `CollisionSystem.ts`) without changing collision detection. Stars and black holes are not assessed
-  with the planetary laws (they merge).
+  with the predicted largest remnant. A Mars-mass body hitting the proto-Earth at the escape speed at 45° (the
+  Moon-forming impact) is a merger; the same at 3 v_esc is hit-and-run. Each outcome is **simulated** with the
+  prescription Chambers (2013) uses in N-body planet-formation codes:
+  - *merger*: the bodies merge once the overlap reaches 17 %. A slow graze that would not get that deep is a
+    **graze-and-merge**: the bodies skim past, losing the speed towards each other (perfectly inelastic contact, no
+    mass lost), so gravity brings them back for slower contacts until they stay in contact and merge;
+  - *hit-and-run*: the smaller body skims past the target, keeping its sliding speed and losing the speed towards it.
+    The target keeps its mass; the projectile's remaining mass comes from the reversed impact (the target's limb
+    hitting the projectile, LS12) and the rest becomes debris. If it leaves below the escape speed it falls back for a
+    second collision;
+  - *partial accretion, erosion, catastrophic and super-catastrophic disruption*: the largest remnant gets the mass
+    M_lr from the scaling law and the rest becomes debris.
+  Debris is N **equal fragments** (at most 32, as many as needed to keep each lighter than the largest remnant, none lighter than 0.5 % of the colliding mass: smaller debris cannot be
+  followed and stays with the remnants), ejected evenly spaced in the collision plane at 1.05 times the escape speed
+  of the body they come from, so they escape rather than fall straight back. Mass, linear momentum and the centre of
+  mass are conserved exactly, fragments and remnants are followed by the gravity solver like any other body (and can
+  collide again), and everything is deterministic. Stars and black holes are not assessed with the planetary laws
+  (they merge), nor are bodies whose combined size is under ~1 km, which are held together by material strength
+  rather than gravity (Benz & Asphaug 1999): they merge at 17 % and pass by if they only graze.
 - **Adaptive substepping**: when two bodies come so close that Δt is no longer small compared with their free-fall time
   √(r³/(G(m₁+m₂))) (close encounters, plunges), the step is split into 2, 4, … up to 256 equal substeps so that each is at
   most 3 % of it. Well-resolved systems (all the examples in normal running) use one substep, so they are unchanged.
@@ -181,7 +195,8 @@ npm run test       # Vitest physics/unit tests
 | `GravityEngine.test.ts` | G, a = Gm/r², 3D components, Newton's third law, softening, coincident bodies |
 | `Integrator.test.ts` | Verlet stages, two-body attraction (TEST 3), circular (TEST 4), elliptical (TEST 5) and inclined (TEST 6) orbits, three-body (TEST 7), conservation (TEST 11), time reversibility, frame-rate independence, STEP, pause/resume (TEST 8), reset (TEST 9), instability handling |
 | `CollisionSystem.test.ts` | Pass-through, merge, bounce, restitution, no repeated processing, in-simulation merge and bounce (TEST 13) |
-| `CollisionOutcomes.test.ts` | 17 % overlap rule (lens area, merge separation, touching-but-not-merging head-on, grazing passes just above and below the threshold, small body into a big one, 2000 km/s without tunnelling); merge by default (settings, engine, saves without a mode); similar planets, small planet into a giant, two stars, a 2000 km/s collision crossing 15 diameters per step, an off-centre (grazing) impact, a three-body merger sequence: mass, volume, momentum and centre of mass conserved, originals removed, gravity recomputed at once, deterministic; Kokubo–Genda merging speed, LS12 disruption threshold and largest remnant, the Moon-forming impact, regime sequence with impact speed and angle |
+| `Fragmentation.test.ts` | Partial accretion, hit-and-run, erosion, catastrophic and super-catastrophic disruption: mass, momentum and centre of mass conserved exactly, fragment count and minimum mass, largest remnant from the scaling law, no overlapping debris; hit-and-run survivors separating; ejection at 1.05 v_esc; determinism; small bodies merge; debris under gravity in a full simulation |
+| `CollisionOutcomes.test.ts` | 17 % overlap rule (lens area, merge separation, touching-but-not-merging head-on, slow grazes just above and below the threshold, small body into a big one, 2000 km/s without tunnelling); graze-and-merge under gravity; merge by default (settings, engine, saves without a mode); similar planets, small planet into a giant, two stars, a 2000 km/s collision crossing 15 diameters per step (super-catastrophic disruption into debris), an off-centre impact (hit-and-run, both survive), a three-body merger sequence: mass, volume, momentum and centre of mass conserved, originals removed, gravity recomputed at once, deterministic; Kokubo–Genda merging speed, LS12 disruption threshold and largest remnant, the Moon-forming impact, regime sequence with impact speed and angle |
 | `ContinuousCollision.test.ts` | Bodies crossing within one step (merge, bounce, pass), exact off-axis 3D elastic bounce with no overlap, misses vs hits in every direction, 3000 km/s and 1 mm/s collisions, Newton's cradle and double merge within one step, single bounce event, momentum with gravity, black-hole capture in every mode, physical (not on-screen) radius, determinism, close-flyby energy with and without substepping, one substep for normal systems, render interpolation |
 | `Statistics.test.ts` | Energies, momentum, angular momentum, centre of mass, softened potential |
 | `BodyFactory.test.ts` | Scientific-notation parsing, density/radius, body at (1e8, 0, 0) (TEST 2), validation |
@@ -255,11 +270,15 @@ tests/                    Vitest unit tests
   close encounters). After a bounce a body moves on in a straight line for the rest of that step, without gravity.
   A body goes through at most one wormhole mouth per step. Bodies left resting in contact by inelastic bounces are
   kept apart but do not model friction or rolling.
-- **The 17 % merge threshold** is a fixed geometric rule, not a physical model: in merge mode, bodies whose
-  cross-sections overlap by less than that pass through each other untouched (a real grazing impact would at least
-  exchange momentum and mass), and two bodies already overlapping by 17 % or more merge immediately.
-- **Collision outcomes** other than a merger (partial accretion, hit-and-run, erosion, disruption) are predicted and
-  reported but resolved as complete mergers: no fragments, no escaping projectile. The scaling laws were fitted to
+- **The 17 % merge threshold** is a fixed geometric rule, not a physical model: it sets only *when* bodies whose
+  impact is a merger become one; two bodies already overlapping by 17 % or more merge immediately.
+- **Fragmentation** follows Chambers (2013): fragments have equal masses (at most 32 per collision) and leave at one speed, evenly spaced in
+  the collision plane, whereas real debris has a distribution of sizes and speeds; the debris is resolved at the
+  moment of contact (a real impact takes hours); fragments take the mean density of the colliding bodies, so the
+  total volume is not conserved exactly in a fragmenting collision (mass is); energy is not tracked (the ejection
+  speed is fixed, not taken from the impact energy); and debris lighter than 0.5 % of the colliding mass stays
+  with the remnants. Hit-and-run and grazing contacts are resolved as a slide with the normal speed removed. The
+  scaling laws were fitted to
   rocky and icy bodies (c* = 1.9, μ̄ = 0.36, bulk density ρ₁ = 1000 kg/m³) and carry their own uncertainty (the
   fits scatter by tens of per cent). A merger keeps the orbital angular momentum of the impact only for black holes
   (as spin); a merged planet or star has no spin, so that angular momentum is lost.

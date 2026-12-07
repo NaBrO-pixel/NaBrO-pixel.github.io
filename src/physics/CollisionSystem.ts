@@ -2,6 +2,7 @@ import { CelestialBody } from '../objects/CelestialBody';
 import { createId } from '../objects/BodyFactory';
 import { C_LIGHT, G } from './constants';
 import { assessCollision, type CollisionAssessment, type CollisionOutcome } from './CollisionOutcomes';
+import { fragmentCollision } from './Fragmentation';
 import { clampSpinVec, plungeRadius } from './Kerr';
 import type { Vec3 } from './vector';
 
@@ -15,16 +16,14 @@ export const COLLISION_MODE_LABELS: Record<CollisionMode, string> = {
   pass: 'Pass through (experimental)',
 };
 export const COLLISION_MODE_HINT =
-  'Merge: two bodies combine into one once their cross-sections overlap by at least 17 % of the smaller body\u2019s cross-sectional area (seen side-on), conserving mass, momentum, volume and the centre of mass; the likely real outcome (merger, partial accretion, hit-and-run, erosion or disruption) is assessed with published impact scaling laws and reported. ' +
+  'Merge (realistic): when two planets touch, the outcome is decided from the impact speed, angle and masses with published scaling laws (Leinhardt & Stewart 2012, Genda et al.). Slow impacts merge once the cross-sections overlap by at least 17 % of the smaller body\u2019s cross-section (seen side-on); grazing impacts are hit-and-runs in which the smaller body skims past, losing some mass; fast impacts partly accrete, erode or disrupt the bodies, and the debris is ejected as fragments (Chambers 2013). Mass, momentum and the centre of mass are always conserved. Stars, black holes and bodies under about a kilometre always merge. ' +
   'Bounce is a simplified experimental mode: rigid spheres exchange an impulse set by the restitution, which planets and stars do not do. ' +
   'Pass through is experimental: bodies overlap freely. Black holes swallow what reaches them in every mode.';
 
 /**
- * Resolves a collision of two bodies into the body that replaces them. Every outcome is currently
- * resolved as a complete merger (perfect accretion): partial accretion, hit-and-run, erosion and
- * disruption produce fragments whose masses and velocities are only partly constrained by the scaling
- * laws, and are not invented here. A physically calibrated resolver for an outcome can be registered
- * in RESOLVERS without changing the collision detection.
+ * Resolves a merging collision of two bodies into the body that replaces them (a complete merger by
+ * default). Non-merging outcomes (partial accretion, hit-and-run, erosion, disruption) are resolved
+ * by Fragmentation.fragmentCollision.
  */
 export type CollisionResolver = (a: CelestialBody, b: CelestialBody, assessment: CollisionAssessment) => CelestialBody;
 const completeMerger: CollisionResolver = (a, b) => mergeBodies(a, b);
@@ -43,10 +42,31 @@ export interface MergeEvent {
   assessment?: CollisionAssessment;
 }
 
+/** A non-merging planetary collision resolved by Fragmentation (Chambers 2013). */
+export interface FragmentationEvent {
+  /** The more massive body, now the largest remnant (same object, changed in place). */
+  target: CelestialBody;
+  /** The less massive body: still in the simulation after a hit-and-run, destroyed otherwise. */
+  projectile: CelestialBody;
+  /** Masses before the collision (kg). */
+  targetMass: number;
+  projectileMass: number;
+  removed: CelestialBody[];
+  fragments: CelestialBody[];
+  fragmentMass: number;
+  assessment: CollisionAssessment;
+  /**
+   * A slow graze that the scaling laws call a merger: the bodies skim past without losing mass, and
+   * gravity brings them back together (graze-and-merge).
+   */
+  graze: boolean;
+}
+
 export interface CollisionResult {
   /** The body list after collisions (a new array if any merge happened). */
   bodies: CelestialBody[];
   merges: MergeEvent[];
+  fragmentations: FragmentationEvent[];
   bounces: number;
   /** True if any position/velocity/mass changed (accelerations must be recomputed). */
   changed: boolean;
@@ -333,9 +353,15 @@ function contactRadius(a: CelestialBody, b: CelestialBody, plunge?: { G: number;
 export class CollisionSystem {
   /** Pairs that were in contact in the previous call: a contact continuing from it is not a new bounce. */
   private overlapping = new Set<string>();
+  /**
+   * Merge mode: pairs whose impact was assessed as a merger and that are sinking into each other; they
+   * merge when the overlap reaches 17 %. The assessment made at first contact is kept.
+   */
+  private pendingMerge = new Map<string, { a: CelestialBody; b: CelestialBody; assessment: CollisionAssessment }>();
 
   reset(): void {
     this.overlapping.clear();
+    this.pendingMerge.clear();
   }
 
   /**
@@ -343,12 +369,14 @@ export class CollisionSystem {
    * plunge radius of its relative orbit (Kerr.plungeRadius), not only when the horizon is touched.
    */
   process(bodies: CelestialBody[], mode: CollisionMode, restitution: number, dt = 0, plunge?: { G: number; c: number }): CollisionResult {
-    const result: CollisionResult = { bodies, merges: [], bounces: 0, changed: false };
+    const result: CollisionResult = { bodies, merges: [], fragmentations: [], bounces: 0, changed: false };
     const anyBlackHole = bodies.some((b) => b.isBlackHole);
     if ((mode === 'pass' && !anyBlackHole) || bodies.length < 2) {
       this.overlapping.clear();
+      this.pendingMerge.clear();
       return result;
     }
+    if (mode !== 'merge') this.pendingMerge.clear();
     const e = Math.min(1, Math.max(0, restitution));
     const segs: Segment[] = bodies.map((b) => ({ body: b, ts: 0, ps: { ...b.prevPosition }, pe: { ...b.position }, alive: true }));
     const contacts = new Set<string>();
@@ -368,9 +396,11 @@ export class CollisionSystem {
       if (!sa.alive || !sb.alive || !relevant(sa.body, sb.body)) return;
       if (bouncedThisStep.has(pairKey(sa.body, sb.body))) return;
       const R = sa.body.radius + sb.body.radius;
-      let t = firstContact(sa, sb, R);
-      // merging needs more than a touch: find when the overlap reaches 17 % (or the black hole captures)
-      if (t >= 0 || sa.body.isBlackHole || sb.body.isBlackHole) t = firstContact(sa, sb, contactRadius(sa.body, sb.body, plunge, mode));
+      let t: number;
+      if (sa.body.isBlackHole || sb.body.isBlackHole) t = firstContact(sa, sb, contactRadius(sa.body, sb.body, plunge, mode));
+      // a merging pair merges when the overlap reaches 17 %; any other pair is assessed when it first touches
+      else if (mode === 'merge' && this.pendingMerge.has(pairKey(sa.body, sb.body))) t = firstContact(sa, sb, mergeSeparation(sa.body.radius, sb.body.radius));
+      else t = firstContact(sa, sb, R);
       if (t >= 0) cand.push([t, i, j]);
     };
     for (let i = 0; i < segs.length; i++) for (let j = i + 1; j < segs.length; j++) testPair(i, j);
@@ -392,9 +422,81 @@ export class CollisionSystem {
       contacts.add(key);
       const pa = at(sa, t), pb = at(sb, t);
       let changedIdx: number[];
-      if (a.isBlackHole || b.isBlackHole || mode === 'merge') {
-        // assess the impact at the moment of contact, then resolve it (a complete merger by default)
-        const assessment = assessCollision(a, b, { x: pb.x - pa.x, y: pb.y - pa.y, z: pb.z - pa.z }, { x: b.velocity.x - a.velocity.x, y: b.velocity.y - a.velocity.y, z: b.velocity.z - a.velocity.z }, G);
+      const relV = { x: b.velocity.x - a.velocity.x, y: b.velocity.y - a.velocity.y, z: b.velocity.z - a.velocity.z };
+      const relP = { x: pb.x - pa.x, y: pb.y - pa.y, z: pb.z - pa.z };
+      const pending = this.pendingMerge.get(key);
+      let action: 'merge' | 'wait' | 'pass' | 'fragment' | 'bounce' = 'bounce';
+      let assessment: CollisionAssessment | undefined = pending?.assessment;
+      let graze = false;
+      if (a.isBlackHole || b.isBlackHole) action = 'merge';
+      else if (mode === 'merge') {
+        if (pending) action = 'merge';
+        else {
+          // first contact: decide the outcome from the state at the moment of impact
+          assessment = assessCollision(a, b, relP, relV, G);
+          if (assessment.outcome !== 'merger') action = 'fragment';
+          else {
+            // a merging impact: does the straight path sink 17 % deep? (gravity only bends it further in)
+            const v2 = relV.x * relV.x + relV.y * relV.y + relV.z * relV.z;
+            const cx = relP.y * relV.z - relP.z * relV.y, cy = relP.z * relV.x - relP.x * relV.z, cz = relP.x * relV.y - relP.y * relV.x;
+            const offset = v2 > 0 ? Math.sqrt((cx * cx + cy * cy + cz * cz) / v2) : Math.sqrt(relP.x * relP.x + relP.y * relP.y + relP.z * relP.z);
+            if (offset <= mergeSeparation(a.radius, b.radius)) action = 'wait';
+            // bodies too small for gravity to hold them together just slide past
+            else if (assessment.model === 'small-bodies') action = 'pass';
+            // a slow graze of self-gravitating planets: they skim past, losing the speed towards each
+            // other, and gravity pulls them back for another, slower contact (graze-and-merge); a
+            // contact that persists from the previous step (sliding together) is the final merger
+            else if (this.overlapping.has(key)) action = 'merge';
+            else {
+              action = 'fragment';
+              graze = true;
+              assessment = { ...assessment, outcome: 'hit-and-run', largestRemnantMass: Math.max(a.mass, b.mass), secondRemnantMass: Math.min(a.mass, b.mass) };
+            }
+          }
+        }
+      }
+      if (action === 'wait' || action === 'pass') {
+        if (action === 'wait') this.pendingMerge.set(key, { a, b, assessment: assessment! });
+        else bouncedThisStep.add(key);
+        cand.splice(k, 1);
+        if (action === 'wait') testPair(i, j);
+        continue;
+      }
+      if (action === 'fragment') {
+        const target = a.mass >= b.mass ? a : b, projectile = target === a ? b : a;
+        const st = target === a ? sa : sb, sp = target === a ? sb : sa;
+        const targetMass = target.mass, projectileMass = projectile.mass;
+        const fr = fragmentCollision(target, projectile, target === a ? pa : pb, target === a ? pb : pa, assessment!, G, createId);
+        bouncedThisStep.add(key);
+        result.fragmentations.push({ target, projectile, targetMass, projectileMass, removed: fr.removed, fragments: fr.fragments, fragmentMass: fr.fragmentMass, assessment: assessment!, graze });
+        result.changed = true;
+        // the rest of the step from the contact with the new velocities
+        const rest = (1 - t) * dt;
+        const restart = (sg: Segment) => {
+          const body = sg.body;
+          const p = { ...body.position };
+          body.position = { x: p.x + body.velocity.x * rest, y: p.y + body.velocity.y * rest, z: p.z + body.velocity.z * rest };
+          body.prevPosition = p;
+          sg.ts = t;
+          sg.ps = { ...p };
+          sg.pe = { ...body.position };
+        };
+        restart(st);
+        changedIdx = [segs.indexOf(st)];
+        if (fr.removed.includes(projectile)) sp.alive = false;
+        else {
+          restart(sp);
+          changedIdx.push(segs.indexOf(sp));
+        }
+        for (const f of fr.fragments) {
+          const sg: Segment = { body: f, ts: t, ps: { ...f.position }, pe: { ...f.position }, alive: true };
+          segs.push(sg);
+          restart(sg);
+          changedIdx.push(segs.length - 1);
+        }
+      } else if (action === 'merge') {
+        assessment ??= assessCollision(a, b, relP, relV, G);
+        this.pendingMerge.delete(key);
         const merged = (RESOLVERS[assessment.outcome] ?? completeMerger)(a, b, assessment);
         // continue the step on the centre-of-mass path (straight, since momentum is conserved)
         const wa = a.mass / (a.mass + b.mass), wb = 1 - wa;
@@ -474,8 +576,17 @@ export class CollisionSystem {
     }
 
     this.overlapping = contacts;
-    if (result.merges.length > 0) {
+    if (result.merges.length > 0 || result.fragmentations.length > 0) {
       result.bodies = segs.filter((sg) => sg.alive).map((sg) => sg.body);
+    }
+    // forget merging pairs that have gone or separated again
+    if (this.pendingMerge.size > 0) {
+      const live = new Set(result.bodies);
+      for (const [key, p] of this.pendingMerge) {
+        const dx = p.b.position.x - p.a.position.x, dy = p.b.position.y - p.a.position.y, dz = p.b.position.z - p.a.position.z;
+        const R = p.a.radius + p.b.radius;
+        if (!live.has(p.a) || !live.has(p.b) || dx * dx + dy * dy + dz * dz > R * R) this.pendingMerge.delete(key);
+      }
     }
     return result;
   }

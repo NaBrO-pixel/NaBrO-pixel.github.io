@@ -48,7 +48,14 @@ export const COLLISION_OUTCOME_LABELS: Record<CollisionOutcome, string> = {
 };
 
 /** Which model produced the assessment. */
-export type CollisionModel = 'leinhardt-stewart-2012' | 'stellar' | 'black-hole';
+export type CollisionModel = 'leinhardt-stewart-2012' | 'stellar' | 'black-hole' | 'small-bodies';
+
+/**
+ * The scaling laws hold for gravity-dominated bodies. Below roughly a kilometre, material strength
+ * rather than gravity holds a body together (Benz & Asphaug 1999) and they do not apply: such
+ * collisions are not assessed (merged at the 17 % overlap as before).
+ */
+export const GRAVITY_REGIME_RADIUS = 1000; // m, radius R_C1 of the combined mass at 1000 kg/m³
 
 export interface CollisionAssessment {
   outcome: CollisionOutcome;
@@ -64,6 +71,8 @@ export interface CollisionAssessment {
   qRDstar: number;
   /** Predicted mass of the largest remnant (kg). Equal to the total mass for a merger. */
   largestRemnantMass: number;
+  /** Hit-and-run: predicted mass of the surviving projectile (kg), from the reversed impact; 0 otherwise. */
+  secondRemnantMass: number;
   totalMass: number;
 }
 
@@ -131,10 +140,11 @@ export function assessCollision(a: CelestialBody, b: CelestialBody, relPos: { x:
   const mu = (Mp * Mt) / M;
   const qR = (0.5 * mu * v * v) / M;
   const qRDstar = disruptionThreshold(Mt, Mp, Rt, Rp, bImp, G);
-  const base = { impactSpeed: v, impactParameter: bImp, escapeSpeed: vesc, criticalSpeed: vcr, qR, qRDstar, totalMass: M };
+  const base = { impactSpeed: v, impactParameter: bImp, escapeSpeed: vesc, criticalSpeed: vcr, qR, qRDstar, totalMass: M, secondRemnantMass: 0 };
 
   if (a.isBlackHole || b.isBlackHole) return { ...base, outcome: 'merger', model: 'black-hole', largestRemnantMass: M };
   if (a.type === 'star' || b.type === 'star') return { ...base, outcome: 'merger', model: 'stellar', largestRemnantMass: M };
+  if (Math.cbrt((3 * M) / (4 * Math.PI * RHO1)) < GRAVITY_REGIME_RADIUS) return { ...base, outcome: 'merger', model: 'small-bodies', largestRemnantMass: M };
 
   const model: CollisionModel = 'leinhardt-stewart-2012';
   const frac = largestRemnantFraction(qR, qRDstar);
@@ -149,6 +159,27 @@ export function assessCollision(a: CelestialBody, b: CelestialBody, relPos: { x:
   else if (grazing) outcome = 'hit-and-run';
   else if (Mlr < Mt) outcome = 'erosion';
   else outcome = 'partial-accretion';
-  // in a hit-and-run the target survives essentially intact (LS12 §4.3)
-  return { ...base, outcome, model, largestRemnantMass: outcome === 'hit-and-run' ? Mt : Mlr };
+  if (outcome === 'hit-and-run') {
+    // the target survives essentially intact; the projectile is eroded (LS12 §4.3)
+    return { ...base, outcome, model, largestRemnantMass: Mt, secondRemnantMass: hitAndRunProjectileMass(Mt, Mp, Rt, Rp, bImp, v, G) };
+  }
+  return { ...base, outcome, model, largestRemnantMass: Mlr };
+}
+
+/**
+ * Hit-and-run: mass of the projectile that survives (LS12 §4.3, as implemented by Chambers 2013).
+ * The impact is reversed: the projectile is treated as a target struck by the part of the target that
+ * overlaps its path, α_t M_t, at the same speed, and the universal law gives what is left of it.
+ */
+export function hitAndRunProjectileMass(Mt: number, Mp: number, Rt: number, Rp: number, b: number, v: number, G: number): number {
+  const alphaT = interactingFraction(Rp, Rt, b); // fraction of the target's mass that the projectile meets
+  const Mi = alphaT * Mt;
+  if (!(Mi > 0)) return Mp;
+  const M = Mp + Mi;
+  const [mT, mP] = Mp >= Mi ? [Mp, Mi] : [Mi, Mp];
+  const mu = (Mp * Mi) / M;
+  const qR = (0.5 * mu * v * v) / M;
+  // head-on threshold for the reversed pair (the overlap is already the interacting mass)
+  const qStar = disruptionThreshold(mT, mP, Math.cbrt(mT), Math.cbrt(mP), 0, G);
+  return Math.min(Mp, largestRemnantFraction(qR, qStar) * M);
 }

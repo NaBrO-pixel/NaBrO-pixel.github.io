@@ -87,14 +87,32 @@ export class App {
       const lost = e.radiatedMass
         ? `; ${formatNumber(e.radiatedMass / 1.989e30, 3)} M☉ radiated as gravitational waves, remnant spin χ = ${formatNumber(chi, 3)}`
         : e.created.isBlackHole && chi > 0.001 ? `; spin χ = ${formatNumber(chi, 3)}` : '';
-      // planetary impacts: report the physically predicted outcome (it is resolved as a merger)
+      // planetary impacts: the outcome came from the impact scaling laws
       const as = e.assessment;
       const predicted = as && as.model === 'leinhardt-stewart-2012'
-        ? as.outcome === 'merger'
-          ? ` Impact at ${formatNumber(as.impactSpeed / 1000, 3)} km/s (${formatNumber(as.impactSpeed / as.escapeSpeed, 2)} × escape speed): a real collision would also merge.`
-          : ` Impact at ${formatNumber(as.impactSpeed / 1000, 3)} km/s, b = ${formatNumber(as.impactParameter, 2)}: a real collision would more likely be ${COLLISION_OUTCOME_LABELS[as.outcome]} (largest remnant ≈ ${formatNumber((100 * as.largestRemnantMass) / as.totalMass, 3)} % of the mass); fragmentation is not simulated, so it was resolved as a complete merger.`
+        ? ` Impact at ${formatNumber(as.impactSpeed / 1000, 3)} km/s (${formatNumber(as.impactSpeed / as.escapeSpeed, 2)} × escape speed).`
         : '';
-      toast(`${a.name} and ${b.name} merged (mass ${formatNumber(e.created.mass, 4)} kg${lost}).${predicted}`, 'info', lost || (as && as.outcome !== 'merger') ? 7000 : 3500);
+      toast(`${a.name} and ${b.name} merged (mass ${formatNumber(e.created.mass, 4)} kg${lost}).${predicted}`, 'info', lost ? 7000 : 3500);
+      this.stats.resetReference();
+      this.changed = true;
+    };
+    this.sim.onFragment = (e) => {
+      for (const r of e.removed) {
+        this.trails.remove(r.id);
+        if (this.selectedId === r.id) this.selectedId = e.target.id;
+        if (this.followId === r.id) this.followId = e.target.id;
+      }
+      const as = e.assessment;
+      const total = e.targetMass + e.projectileMass;
+      const pct = (m: number) => formatNumber((100 * m) / total, 3);
+      const speed = `${formatNumber(as.impactSpeed / 1000, 3)} km/s (${formatNumber(as.impactSpeed / as.escapeSpeed, 2)} × escape speed), b = ${formatNumber(as.impactParameter, 2)}`;
+      const debris = e.fragments.length > 0 ? `; ${e.fragments.length} debris fragments carry ${pct(e.fragmentMass)} % of the mass` : '';
+      const what = e.graze
+        ? `${e.projectile.name} grazed ${e.target.name} at ${speed}, too slowly to escape: they will fall back together and merge`
+        : as.outcome === 'hit-and-run'
+        ? `${e.projectile.name} grazed ${e.target.name} (hit-and-run at ${speed}) and survived with ${formatNumber((100 * e.projectile.mass) / e.projectileMass, 3)} % of its mass`
+        : `${e.target.name} and ${e.projectile.name}: ${COLLISION_OUTCOME_LABELS[as.outcome]} at ${speed}; the remnant of ${e.target.name} keeps ${pct(e.target.mass)} % of the mass`;
+      toast(`${what}${debris}.`, 'info', e.graze ? 4000 : 7000);
       this.stats.resetReference();
       this.changed = true;
     };

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Simulation } from '../src/physics/Simulation';
 import { computeAccelerations } from '../src/physics/GravityEngine';
-import { COLLISION_MODES, DEFAULT_COLLISION_MODE, MERGE_OVERLAP_FRACTION, mergeSeparation, overlapArea, type MergeEvent } from '../src/physics/CollisionSystem';
+import { COLLISION_MODES, DEFAULT_COLLISION_MODE, MERGE_OVERLAP_FRACTION, mergeSeparation, overlapArea, type FragmentationEvent, type MergeEvent } from '../src/physics/CollisionSystem';
 import { assessCollision, disruptionThreshold, gendaCriticalRatio, interactingFraction, largestRemnantFraction } from '../src/physics/CollisionOutcomes';
 import { G } from '../src/physics/constants';
 import { CelestialBody, type BodyDefinition } from '../src/objects/CelestialBody';
@@ -51,6 +51,16 @@ function runAndCheck(sim: Simulation, n: number, tMax: number, scale: number) {
   const expected = add(t0.C, t0.P, sim.time / t0.M);
   expect(Math.hypot(t1.C.x - expected.x, t1.C.y - expected.y, t1.C.z - expected.z) / scale).toBeLessThan(1e-9);
   return events;
+}
+
+/** Mass, momentum and centre of mass conserved (volume is not, for fragments: they keep the mean density). */
+function expectConserved(t0: ReturnType<typeof totals>, sim: Simulation, scale: number) {
+  const t1 = totals(sim.bodies);
+  expect(t1.M / t0.M).toBeCloseTo(1, 13);
+  const pAbs = sim.bodies.reduce((k, b) => k + b.mass * Math.hypot(b.velocity.x, b.velocity.y, b.velocity.z), 0);
+  expect(Math.hypot(t1.P.x - t0.P.x, t1.P.y - t0.P.y, t1.P.z - t0.P.z) / pAbs).toBeLessThan(1e-12);
+  const expected = add(t0.C, t0.P, sim.time / t0.M);
+  expect(Math.hypot(t1.C.x - expected.x, t1.C.y - expected.y, t1.C.z - expected.z) / scale).toBeLessThan(1e-9);
 }
 
 /** The merged body's acceleration must be the gravity of the new configuration, not a stale value. */
@@ -147,24 +157,47 @@ describe('Merging collisions', () => {
     const sim = new Simulation({ dt: 100 });
     sim.addBody(planet(EARTH_MASS, R_EARTH, { x: -3e7, y: 0, z: 0 }, { x: 1e6, y: 0, z: 0 }));
     sim.addBody(planet(EARTH_MASS, R_EARTH, { x: 3e7, y: 2e6, z: 0 }, { x: -1e6, y: 0, z: 0 }));
-    const events = runAndCheck(sim, 1, 100, 1e8);
-    expect(sim.time).toBe(100); // the first step
-    // ~170 times the escape speed: a real impact would vaporise both planets
-    expect(events[0].assessment!.outcome).toBe('super-catastrophic-disruption');
+    const t0 = totals(sim.bodies);
+    const events: FragmentationEvent[] = [];
+    sim.onFragment = (e) => events.push(e);
+    sim.step();
+    // the impact happened in the first step: ~170 times the escape speed vaporises both planets
+    expect(events).toHaveLength(1);
+    expect(events[0].assessment.outcome).toBe('super-catastrophic-disruption');
+    expect(events[0].fragments.length).toBeGreaterThan(1);
+    expect(sim.bodies[0].mass).toBeLessThan(0.1 * EARTH_MASS);
+    expectConserved(t0, sim, 1e8);
   });
 
-  it('off-centre (grazing) collision: measured impact parameter, predicted hit-and-run, resolved as a merger', () => {
+  it('off-centre (grazing) collision: measured impact parameter, a hit-and-run in which the smaller planet survives', () => {
     const sim = new Simulation({ dt: 1 });
     const R = R_EARTH;
     const off = 0.8 * 2 * R; // aimed at b ≈ 0.8
-    sim.addBody(planet(EARTH_MASS, R, { x: -4e7, y: 0, z: 0 }, { x: 1.5e4, y: 0, z: 0 }));
-    sim.addBody(planet(0.5 * EARTH_MASS, 0.8 * R, { x: 4e7, y: off * 0.9, z: 0 }, { x: -1.5e4, y: 0, z: 0 }));
-    const events = runAndCheck(sim, 1, 1e4, 1e8);
-    const as = events[0].assessment!;
+    sim.addBody(planet(EARTH_MASS, R, { x: -4e7, y: 0, z: 0 }, { x: 1.5e4, y: 0, z: 0 }, { id: 't', name: 'Target' }));
+    sim.addBody(planet(0.5 * EARTH_MASS, 0.8 * R, { x: 4e7, y: off * 0.9, z: 0 }, { x: -1.5e4, y: 0, z: 0 }, { id: 'p', name: 'Projectile' }));
+    const t0 = totals(sim.bodies);
+    const events: FragmentationEvent[] = [];
+    sim.onFragment = (e) => events.push(e);
+    while (events.length === 0 && sim.time < 1e4) sim.step();
+    const e = events[0];
+    const as = e.assessment;
     expect(as.impactParameter).toBeGreaterThan(0.6); // gravitational focusing lowers it a little
     expect(as.impactParameter).toBeLessThan(0.8);
     expect(as.impactSpeed / as.escapeSpeed).toBeGreaterThan(2);
     expect(as.outcome).toBe('hit-and-run');
+    // both planets survive; the target keeps its mass, the projectile loses some (to debris)
+    expect(sim.getBody('t')).toBeDefined();
+    expect(sim.getBody('p')).toBeDefined();
+    expect(e.removed).toHaveLength(0);
+    expect(sim.getBody('t')!.mass).toBeCloseTo(EARTH_MASS, -18);
+    expect(sim.getBody('p')!.mass).toBeLessThan(0.5 * EARTH_MASS);
+    expect(sim.getBody('p')!.mass).toBeGreaterThan(0.05 * EARTH_MASS);
+    expect(e.fragmentMass).toBeCloseTo(0.5 * EARTH_MASS - sim.getBody('p')!.mass, -18);
+    expectConserved(t0, sim, 1e8);
+    // and they fly apart: the projectile is faster than the mutual escape speed afterwards
+    for (let i = 0; i < 2000; i++) sim.step();
+    const t = sim.getBody('t')!, p = sim.getBody('p')!;
+    expect(Math.hypot(p.position.x - t.position.x, p.position.y - t.position.y)).toBeGreaterThan(5 * R);
   });
 
   it('three-body collision sequence: two merge, then the remnant merges with the third; deterministic', () => {
@@ -310,18 +343,41 @@ describe('Merging needs a 17 % overlap of the cross-sections', () => {
     expect(mergedAtSep - dStar).toBeLessThanOrEqual(100 + 1e-6);
   });
 
-  it('a grazing pass whose overlap never reaches 17 % does not merge; a slightly deeper one does', () => {
+  it('a slow grazing contact whose overlap never reaches 17 % does not merge at once; a slightly deeper one does', () => {
     const run = (offset: number) => {
+      // gravity off in the simulation so that the path is straight (and the grazing bodies never return)
       const sim = new Simulation({ dt: 1, G: 1e-30 });
-      sim.addBody(planet(EARTH_MASS, R_EARTH, { x: -5e7, y: 0, z: 0 }, { x: 2e4, y: 0, z: 0 }));
-      sim.addBody(planet(EARTH_MASS, R_EARTH, { x: 5e7, y: offset, z: 0 }, { x: -2e4, y: 0, z: 0 }));
-      while (sim.time < 5000 && sim.bodies.length > 1) sim.step();
-      return sim.bodies.length;
+      sim.addBody(planet(EARTH_MASS, R_EARTH, { x: -2.5e5 - R_EARTH, y: 0, z: 0 }, { x: 500, y: 0, z: 0 }));
+      sim.addBody(planet(EARTH_MASS, R_EARTH, { x: 2.5e5 + R_EARTH, y: offset, z: 0 }, { x: -500, y: 0, z: 0 }));
+      const grazes: FragmentationEvent[] = [];
+      sim.onFragment = (e) => grazes.push(e);
+      while (sim.time < 3e4 && sim.bodies.length > 1) sim.step();
+      return { n: sim.bodies.length, grazes, sim };
     };
     const dStar = mergeSeparation(R_EARTH, R_EARTH);
-    expect(run(1.9 * R_EARTH)).toBe(2); // touches (1.9R < 2R) but overlaps < 17 %
-    expect(run(dStar * 1.01)).toBe(2);
-    expect(run(dStar * 0.99)).toBe(1);
+    for (const off of [1.9 * R_EARTH, dStar * 1.01]) {
+      // touches, but would overlap by < 17 %: a graze, no mass lost, the speed towards each other removed
+      const r = run(off);
+      expect(r.n).toBe(2);
+      expect(r.grazes).toHaveLength(1);
+      expect(r.grazes[0].graze).toBe(true);
+      expect(r.grazes[0].assessment.model).toBe('leinhardt-stewart-2012');
+      expect(r.sim.bodies.map((b) => b.mass)).toEqual([EARTH_MASS, EARTH_MASS]);
+    }
+    expect(run(dStar * 0.99).n).toBe(1);
+  });
+
+  it('graze-and-merge: with gravity, a slow grazing planet falls back and merges', () => {
+    const sim = new Simulation({ dt: 5 });
+    // a bound orbit (below the escape speed at 2×10⁷ m) aimed to graze: several grazes, then a merger
+    sim.addBody(planet(EARTH_MASS, R_EARTH, { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }));
+    sim.addBody(planet(0.3 * EARTH_MASS, 0.67 * R_EARTH, { x: 2e7, y: 2.3 * R_EARTH, z: 0 }, { x: -6e3, y: 0, z: 0 }));
+    const grazes: FragmentationEvent[] = [];
+    sim.onFragment = (e) => grazes.push(e);
+    const events = runAndCheck(sim, 1, 3e5, 1e8);
+    expect(grazes.length).toBeGreaterThan(1);
+    expect(grazes.every((g) => g.graze)).toBe(true);
+    expect(events).toHaveLength(1);
   });
 
   it('a small body hitting a big one merges when 17 % of the small body\'s cross-section is covered', () => {
@@ -331,11 +387,15 @@ describe('Merging needs a 17 % overlap of the cross-sections', () => {
     expect(overlapArea(rl, rs, d) / (Math.PI * rs * rs)).toBeCloseTo(0.17, 9);
   });
 
-  it('high speed: the 17 % rule is still continuous (no tunnelling at 2000 km/s, ~15 diameters per step)', () => {
-    const sim = new Simulation({ dt: 100 });
-    sim.addBody(planet(EARTH_MASS, R_EARTH, { x: -3e7, y: 0, z: 0 }, { x: 1e6, y: 0, z: 0 }));
-    sim.addBody(planet(EARTH_MASS, R_EARTH, { x: 3e7, y: 0.5 * mergeSeparation(R_EARTH, R_EARTH), z: 0 }, { x: -1e6, y: 0, z: 0 }));
-    sim.step();
-    expect(sim.bodies).toHaveLength(1);
+  it('high speed: collisions are still continuous (no tunnelling at 2000 km/s, ~15 diameters per step)', () => {
+    for (const y of [0.5 * mergeSeparation(R_EARTH, R_EARTH), 1.95 * R_EARTH]) {
+      const sim = new Simulation({ dt: 100 });
+      sim.addBody(planet(EARTH_MASS, R_EARTH, { x: -3e7, y: 0, z: 0 }, { x: 1e6, y: 0, z: 0 }));
+      sim.addBody(planet(EARTH_MASS, R_EARTH, { x: 3e7, y, z: 0 }, { x: -1e6, y: 0, z: 0 }));
+      const events: FragmentationEvent[] = [];
+      sim.onFragment = (e) => events.push(e);
+      sim.step();
+      expect(events).toHaveLength(1);
+    }
   });
 });
