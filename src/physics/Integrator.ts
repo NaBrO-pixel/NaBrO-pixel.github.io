@@ -82,3 +82,54 @@ export function velocityVerletStep<T extends IntegrableBody>(
     v.z += (scratch[k + 2] + a.z) * halfDt;
   }
 }
+
+/** Available integration schemes. */
+export type IntegratorKind = 'verlet' | 'yoshida4';
+export const INTEGRATORS: IntegratorKind[] = ['verlet', 'yoshida4'];
+export const INTEGRATOR_LABELS: Record<IntegratorKind, string> = {
+  verlet: 'Velocity Verlet (2nd order, symplectic)',
+  yoshida4: 'Yoshida (4th order, symplectic)',
+};
+
+/**
+ * Yoshida (1990) fourth-order composition: three Velocity Verlet stages of lengths w₁h, w₀h, w₁h with
+ * w₁ = 1/(2 − 2^{1/3}), w₀ = −2^{1/3}/(2 − 2^{1/3}) (w₀ < 0: the middle stage runs backwards). A
+ * composition of symplectic, time-symmetric maps, so it is itself symplectic and time-reversible, and the
+ * second-order errors cancel: the error per orbit falls as h⁴ instead of h². It costs three force
+ * evaluations per step instead of one, so it pays off when high accuracy is wanted (long-term orbits).
+ */
+const CBRT2 = Math.cbrt(2);
+export const YOSHIDA_W1 = 1 / (2 - CBRT2);
+export const YOSHIDA_W0 = -CBRT2 / (2 - CBRT2);
+
+/**
+ * One step of length h with the chosen scheme. Precondition as for velocityVerletStep (accelerations
+ * current). Afterwards prevPosition holds the position at the start of the whole step.
+ */
+export function integrate<T extends IntegrableBody>(
+  kind: IntegratorKind,
+  bodies: readonly T[],
+  h: number,
+  computeAcc: (bodies: readonly T[]) => void,
+  velocityDependent = false,
+): void {
+  if (kind !== 'yoshida4') {
+    velocityVerletStep(bodies, h, computeAcc, velocityDependent);
+    return;
+  }
+  const n = bodies.length;
+  if (startScratch.length < n * 3) startScratch = new Float64Array(Math.max(n * 3, 64));
+  for (let i = 0; i < n; i++) {
+    const p = bodies[i].position;
+    startScratch[i * 3] = p.x; startScratch[i * 3 + 1] = p.y; startScratch[i * 3 + 2] = p.z;
+  }
+  velocityVerletStep(bodies, YOSHIDA_W1 * h, computeAcc, velocityDependent);
+  velocityVerletStep(bodies, YOSHIDA_W0 * h, computeAcc, velocityDependent);
+  velocityVerletStep(bodies, YOSHIDA_W1 * h, computeAcc, velocityDependent);
+  for (let i = 0; i < n; i++) {
+    const pp = bodies[i].prevPosition;
+    if (!pp) continue;
+    pp.x = startScratch[i * 3]; pp.y = startScratch[i * 3 + 1]; pp.z = startScratch[i * 3 + 2];
+  }
+}
+let startScratch = new Float64Array(0);

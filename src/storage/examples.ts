@@ -1,12 +1,11 @@
 import { Simulation } from '../physics/Simulation';
-import { C_LIGHT, G } from '../physics/constants';
+import { AU, C_LIGHT, G, SUN_MASS } from '../physics/constants';
 import { DEFAULT_SETTINGS, type Settings } from '../settings';
 import { blackHoleVolume, type BodyDefinition } from '../objects/CelestialBody';
 import type { SaveData } from './SaveManager';
 import { snapshotSimulation } from './serialize';
 
-const AU = 1.495978707e11;
-const SUN = { mass: 1.989e30, volume: 1.412e27 };
+const SUN = { mass: SUN_MASS, volume: 1.412e27 };
 
 let k = 0;
 const id = () => `ex${(++k).toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`;

@@ -1,5 +1,6 @@
 import { cloneVec, length, lengthSq, vec3, type Vec3 } from '../physics/vector';
 import { C_LIGHT, G } from '../physics/constants';
+import { escapeVelocity, mainSequenceLuminosity, effectiveTemperature, momentOfInertia, rotationPeriod, surfaceGravity } from '../physics/BodyProperties';
 import { clampSpinVec, horizonRadius } from '../physics/Kerr';
 
 export type BodyType = 'planet' | 'star' | 'moon' | 'blackhole' | 'wormhole' | 'custom';
@@ -32,7 +33,17 @@ export interface BodyDefinition {
   linkId?: string;
   /** Black holes only: dimensionless spin vector χ = cJ/(GM²), |χ| ≤ 0.998; its direction is the spin axis. */
   spin?: Vec3;
+  /**
+   * Every other body: angular velocity of its rotation (rad/s); its direction is the rotation axis
+   * (right-handed). Omitted or zero: not rotating.
+   */
+  angularVelocity?: Vec3;
+  /** Bond albedo (fraction of incident light reflected), 0–1. Omitted: the type's default. */
+  albedo?: number;
 }
+
+/** Default Bond albedo by type (Earth 0.306, the Moon 0.11; stars and black holes absorb). */
+export const DEFAULT_ALBEDO: Record<BodyType, number> = { planet: 0.3, moon: 0.11, star: 0, blackhole: 0, wormhole: 0, custom: 0.3 };
 
 /** Density from mass and volume: rho = m / V (kg/m^3). */
 export function densityOf(mass: number, volume: number): number {
@@ -99,6 +110,12 @@ export class CelestialBody {
   properTime = 0;
   /** Black holes: dimensionless spin vector χ (zero for every other type). */
   spin: Vec3;
+  /** Other bodies: rotation angular velocity ω (rad/s), constant unless a collision changes it. */
+  angularVelocity: Vec3;
+  /** Rotation angle about the spin axis (rad, in [0, 2π)), advanced by the simulation: |ω| t. */
+  rotationPhase = 0;
+  /** Bond albedo, 0–1. */
+  albedo: number;
 
   constructor(def: BodyDefinition) {
     this.id = def.id;
@@ -107,6 +124,8 @@ export class CelestialBody {
     this.color = def.color;
     this.mass = def.mass;
     this.spin = def.type === 'blackhole' && def.spin ? clampSpinVec(def.spin) : vec3();
+    this.angularVelocity = def.type !== 'blackhole' && def.type !== 'wormhole' && def.angularVelocity ? cloneVec(def.angularVelocity) : vec3();
+    this.albedo = def.albedo ?? DEFAULT_ALBEDO[def.type];
     this.volume = consistentVolume(def.type, def.mass, def.volume, spinOf(this.spin));
     this.radius = radiusFromVolume(this.volume);
     this.position = cloneVec(def.position);
@@ -136,6 +155,46 @@ export class CelestialBody {
   setVolume(volume: number): void {
     this.volume = consistentVolume(this.type, this.mass, volume, spinOf(this.spin));
     this.radius = radiusFromVolume(this.volume);
+  }
+
+  /** Surface gravity GM/r² (m/s²); for a black hole, at the horizon radius (Newtonian, indicative only). */
+  get surfaceGravity(): number {
+    return surfaceGravity(this.mass, this.radius);
+  }
+
+  /** Escape velocity √(2GM/r) from the surface (m/s). */
+  get escapeVelocity(): number {
+    return escapeVelocity(this.mass, this.radius);
+  }
+
+  /** Moment of inertia (uniform sphere, 0.4 m r²) (kg m²). */
+  get momentOfInertia(): number {
+    return momentOfInertia(this.mass, this.radius);
+  }
+
+  /** Spin angular momentum I ω (kg m²/s); black holes: χ G m²/c along the spin axis. */
+  get spinAngularMomentum(): Vec3 {
+    if (this.isBlackHole) {
+      const k = (G * this.mass * this.mass) / C_LIGHT;
+      return vec3(this.spin.x * k, this.spin.y * k, this.spin.z * k);
+    }
+    const I = this.momentOfInertia;
+    return vec3(this.angularVelocity.x * I, this.angularVelocity.y * I, this.angularVelocity.z * I);
+  }
+
+  /** Sidereal rotation period (s); Infinity if not rotating. */
+  get rotationPeriod(): number {
+    return rotationPeriod(this.angularVelocity);
+  }
+
+  /** Stars: main-sequence luminosity from the mass (W); 0 for other bodies (they shine only by reflection). */
+  get luminosity(): number {
+    return this.type === 'star' ? mainSequenceLuminosity(this.mass) : 0;
+  }
+
+  /** Stars: effective temperature from L = 4πR²σT⁴ (K); 0 otherwise (see Diagnostics for planets). */
+  get effectiveTemperature(): number {
+    return this.type === 'star' ? effectiveTemperature(this.luminosity, this.radius) : 0;
   }
 
   get isBlackHole(): boolean {
@@ -174,6 +233,8 @@ export class CelestialBody {
       trailVisible: this.trailVisible,
       ...(this.linkId ? { linkId: this.linkId } : {}),
       ...(this.isBlackHole && spinOf(this.spin) > 0 ? { spin: cloneVec(this.spin) } : {}),
+      ...(spinOf(this.angularVelocity) > 0 ? { angularVelocity: cloneVec(this.angularVelocity) } : {}),
+      ...(this.albedo !== DEFAULT_ALBEDO[this.type] ? { albedo: this.albedo } : {}),
     };
   }
 }

@@ -62,11 +62,55 @@ export interface FragmentationEvent {
   graze: boolean;
 }
 
+/** Momentum, kinetic energy and angular momentum (about the origin, spins included) of the bodies taking part. */
+export interface CollisionBudget {
+  momentum: Vec3;
+  /** J: Σ ½ m v² of the participants (their mutual gravitational energy is not included). */
+  kineticEnergy: number;
+  angularMomentum: Vec3;
+}
+
+/** Diagnostic record of one contact (Collision diagnostics panel). */
+export interface CollisionRecord {
+  kind: 'merge' | 'capture' | 'bounce' | 'fragmentation' | 'graze';
+  /** Predicted outcome (planetary impacts in merge mode). */
+  outcome?: CollisionOutcome;
+  participants: [string, string];
+  ids: [string, string];
+  /** Fraction of the (sub)step at which contact happened; Simulation turns it into a time. */
+  stepFraction: number;
+  /** Simulated time of the contact (s); set by Simulation. */
+  time: number;
+  /** v₂ − v₁ (m/s) and its magnitude. */
+  relativeVelocity: Vec3;
+  impactSpeed: number;
+  /** Unit normal from the first to the second body at contact. */
+  normal: Vec3;
+  before: CollisionBudget;
+  after: CollisionBudget;
+}
+
+function budgetOf(items: readonly { body: CelestialBody; position: Vec3 }[]): CollisionBudget {
+  const P = { x: 0, y: 0, z: 0 }, L = { x: 0, y: 0, z: 0 };
+  let ke = 0;
+  for (const { body: b, position: p } of items) {
+    const v = b.velocity, m = b.mass, s = b.spinAngularMomentum;
+    P.x += m * v.x; P.y += m * v.y; P.z += m * v.z;
+    ke += 0.5 * m * (v.x * v.x + v.y * v.y + v.z * v.z);
+    L.x += m * (p.y * v.z - p.z * v.y) + s.x;
+    L.y += m * (p.z * v.x - p.x * v.z) + s.y;
+    L.z += m * (p.x * v.y - p.y * v.x) + s.z;
+  }
+  return { momentum: P, kineticEnergy: ke, angularMomentum: L };
+}
+
 export interface CollisionResult {
   /** The body list after collisions (a new array if any merge happened). */
   bodies: CelestialBody[];
   merges: MergeEvent[];
   fragmentations: FragmentationEvent[];
+  /** Every contact resolved in this call, in time order. */
+  records: CollisionRecord[];
   bounces: number;
   /** True if any position/velocity/mass changed (accelerations must be recomputed). */
   changed: boolean;
@@ -102,8 +146,15 @@ export function mergeBodies(a: CelestialBody, b: CelestialBody, id: string = cre
       z: a.velocity.z * wa + b.velocity.z * wb,
     },
     trailVisible: primary.trailVisible,
+    albedo: primary.albedo,
     ...(primary.isBlackHole ? { spin: mergedSpin(a, b, m) } : {}),
   });
+  if (!merged.isBlackHole) {
+    // rotation from conservation of angular momentum: J = I₁ω₁ + I₂ω₂ + μ (r₂ − r₁) × (v₂ − v₁), ω = J / I
+    const J = pairAngularMomentum(a, b, m);
+    const I = merged.momentOfInertia;
+    merged.angularVelocity = I > 0 ? { x: J.x / I, y: J.y / I, z: J.z / I } : { x: 0, y: 0, z: 0 };
+  }
   return merged;
 }
 
@@ -114,18 +165,37 @@ export function mergeBodies(a: CelestialBody, b: CelestialBody, id: string = cre
  * The gravitational-wave merger model replaces this for two black holes (see Simulation).
  */
 export function mergedSpin(a: CelestialBody, b: CelestialBody, M = a.mass + b.mass): Vec3 {
-  const ja = (G * a.mass * a.mass) / C_LIGHT;
-  const jb = (G * b.mass * b.mass) / C_LIGHT;
+  const J = pairAngularMomentum(a, b, M);
+  const k = C_LIGHT / (G * M * M);
+  return clampSpinVec({ x: J.x * k, y: J.y * k, z: J.z * k });
+}
+
+/**
+ * Total angular momentum of a pair about its centre of mass: both spins (I ω, or χ G m²/c for a black
+ * hole) plus the orbital part μ (r_b − r_a) × (v_b − v_a) (kg m²/s).
+ */
+export function pairAngularMomentum(a: CelestialBody, b: CelestialBody, M = a.mass + b.mass): Vec3 {
+  const sa = a.spinAngularMomentum, sb = b.spinAngularMomentum;
   const mu = (a.mass * b.mass) / M;
   const r = { x: b.position.x - a.position.x, y: b.position.y - a.position.y, z: b.position.z - a.position.z };
   const v = { x: b.velocity.x - a.velocity.x, y: b.velocity.y - a.velocity.y, z: b.velocity.z - a.velocity.z };
-  const J = {
-    x: ja * a.spin.x + jb * b.spin.x + mu * (r.y * v.z - r.z * v.y),
-    y: ja * a.spin.y + jb * b.spin.y + mu * (r.z * v.x - r.x * v.z),
-    z: ja * a.spin.z + jb * b.spin.z + mu * (r.x * v.y - r.y * v.x),
+  return {
+    x: sa.x + sb.x + mu * (r.y * v.z - r.z * v.y),
+    y: sa.y + sb.y + mu * (r.z * v.x - r.x * v.z),
+    z: sa.z + sb.z + mu * (r.x * v.y - r.y * v.x),
   };
-  const k = C_LIGHT / (G * M * M);
-  return clampSpinVec({ x: J.x * k, y: J.y * k, z: J.z * k });
+}
+
+/** Angular momentum of a set of bodies about the origin: Σ m r × v + spins (kg m²/s). */
+export function totalAngularMomentum(bodies: readonly CelestialBody[]): Vec3 {
+  const L = { x: 0, y: 0, z: 0 };
+  for (const b of bodies) {
+    const p = b.position, v = b.velocity, m = b.mass, s = b.spinAngularMomentum;
+    L.x += m * (p.y * v.z - p.z * v.y) + s.x;
+    L.y += m * (p.z * v.x - p.x * v.z) + s.y;
+    L.z += m * (p.x * v.y - p.y * v.x) + s.z;
+  }
+  return L;
 }
 
 /**
@@ -369,7 +439,7 @@ export class CollisionSystem {
    * plunge radius of its relative orbit (Kerr.plungeRadius), not only when the horizon is touched.
    */
   process(bodies: CelestialBody[], mode: CollisionMode, restitution: number, dt = 0, plunge?: { G: number; c: number }): CollisionResult {
-    const result: CollisionResult = { bodies, merges: [], fragmentations: [], bounces: 0, changed: false };
+    const result: CollisionResult = { bodies, merges: [], fragmentations: [], records: [], bounces: 0, changed: false };
     const anyBlackHole = bodies.some((b) => b.isBlackHole);
     if ((mode === 'pass' && !anyBlackHole) || bodies.length < 2) {
       this.overlapping.clear();
@@ -424,6 +494,14 @@ export class CollisionSystem {
       let changedIdx: number[];
       const relV = { x: b.velocity.x - a.velocity.x, y: b.velocity.y - a.velocity.y, z: b.velocity.z - a.velocity.z };
       const relP = { x: pb.x - pa.x, y: pb.y - pa.y, z: pb.z - pa.z };
+      const dRel = Math.hypot(relP.x, relP.y, relP.z), sRel = Math.hypot(relV.x, relV.y, relV.z);
+      const normal = dRel > 0 ? { x: relP.x / dRel, y: relP.y / dRel, z: relP.z / dRel } : sRel > 0 ? { x: -relV.x / sRel, y: -relV.y / sRel, z: -relV.z / sRel } : { x: 1, y: 0, z: 0 };
+      // budgets use the bodies' actual states (end-of-step positions), the same ones the system totals
+      // use; positions along a body's straight path give the same orbital angular momentum only to the
+      // extent that the chord of the step is parallel to its velocity
+      const before = budgetOf([{ body: a, position: a.position }, { body: b, position: b.position }]);
+      const record = (kind: CollisionRecord['kind'], after: CollisionBudget, outcome?: CollisionOutcome) =>
+        result.records.push({ kind, outcome, participants: [a.name, b.name], ids: [a.id, b.id], stepFraction: t, time: 0, relativeVelocity: relV, impactSpeed: sRel, normal, before, after });
       const pending = this.pendingMerge.get(key);
       let action: 'merge' | 'wait' | 'pass' | 'fragment' | 'bounce' = 'bounce';
       let assessment: CollisionAssessment | undefined = pending?.assessment;
@@ -466,7 +544,16 @@ export class CollisionSystem {
         const target = a.mass >= b.mass ? a : b, projectile = target === a ? b : a;
         const st = target === a ? sa : sb, sp = target === a ? sb : sa;
         const targetMass = target.mass, projectileMass = projectile.mass;
+        const Lbefore = before.angularMomentum;
         const fr = fragmentCollision(target, projectile, target === a ? pa : pb, target === a ? pb : pa, assessment!, G, createId);
+        // angular momentum: the fragments carry their orbital part, the projectile (hit-and-run) keeps its
+        // rotation rate; the largest remnant takes up the rest as rotation, so the total is conserved exactly
+        const pieces = [...fr.survivors, ...fr.fragments];
+        const others = budgetOf(pieces.filter((x) => x !== target).map((x) => ({ body: x, position: x.position }))).angularMomentum;
+        const orbT = { x: target.mass * (target.position.y * target.velocity.z - target.position.z * target.velocity.y), y: target.mass * (target.position.z * target.velocity.x - target.position.x * target.velocity.z), z: target.mass * (target.position.x * target.velocity.y - target.position.y * target.velocity.x) };
+        const It = target.momentOfInertia;
+        target.angularVelocity = { x: (Lbefore.x - others.x - orbT.x) / It, y: (Lbefore.y - others.y - orbT.y) / It, z: (Lbefore.z - others.z - orbT.z) / It };
+
         bouncedThisStep.add(key);
         result.fragmentations.push({ target, projectile, targetMass, projectileMass, removed: fr.removed, fragments: fr.fragments, fragmentMass: fr.fragmentMass, assessment: assessment!, graze });
         result.changed = true;
@@ -494,6 +581,7 @@ export class CollisionSystem {
           restart(sg);
           changedIdx.push(segs.length - 1);
         }
+        record(graze ? 'graze' : 'fragmentation', budgetOf(pieces.map((x) => ({ body: x, position: x.position }))), assessment!.outcome);
       } else if (action === 'merge') {
         assessment ??= assessCollision(a, b, relP, relV, G);
         this.pendingMerge.delete(key);
@@ -509,6 +597,7 @@ export class CollisionSystem {
         removed.add(b);
         created.push(merged);
         result.merges.push({ removed: [a, b], created: merged, assessment });
+        record(a.isBlackHole || b.isBlackHole ? 'capture' : 'merge', budgetOf([{ body: merged, position: merged.position }]), assessment.outcome);
         result.changed = true;
         sa.alive = false;
         sb.alive = false;
@@ -533,9 +622,13 @@ export class CollisionSystem {
         }
         const n = { x: nx / d, y: ny / d, z: nz / d };
         // a contact carried over from the previous step is resting contact: no new bounce, but the
-        // closing velocity is removed (e = 0) so gravity cannot press the spheres into each other
-        const persistent = this.overlapping.has(key) && t === 0;
-        if (impulse(a, b, n, persistent ? 0 : e) && !persistent) result.bounces++;
+        // closing velocity is removed (e = 0) so gravity cannot press the spheres into each other.
+        // (After separation the spheres are left a hair apart, so the next contact is found at t slightly
+        // above 0: a contact in consecutive steps is resting contact whatever t is. Treating it as a fresh
+        // bounce would fake a bounce every step.)
+        const persistent = this.overlapping.has(key);
+        const bounced = impulse(a, b, n, persistent ? 0 : e) && !persistent;
+        if (bounced) result.bounces++;
         result.changed = true;
         // rest of the step from the contact point with the new velocities
         const rest = (1 - t) * dt;
@@ -550,6 +643,7 @@ export class CollisionSystem {
         separate(a, b, n);
         sa.pe = { ...a.position };
         sb.pe = { ...b.position };
+        if (bounced) record('bounce', budgetOf([{ body: a, position: a.position }, { body: b, position: b.position }]));
         changedIdx = [i, j];
       }
       // drop candidates involving the changed or removed bodies and re-test them against the rest

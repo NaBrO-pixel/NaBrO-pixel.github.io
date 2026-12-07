@@ -1,3 +1,4 @@
+import { DAY, YEAR } from '../physics/constants';
 const SUP: Record<string, string> = { '-': '⁻', '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹' };
 
 function trimZeros(s: string): string {
@@ -40,9 +41,9 @@ export function formatDuration(s: number): string {
   const a = Math.abs(s);
   if (a < 60) return `${formatNumber(s, 4)} s`;
   if (a < 3600) return `${formatNumber(s / 60, 4)} min`;
-  if (a < 86400) return `${formatNumber(s / 3600, 4)} h`;
-  if (a < 31557600) return `${formatNumber(s / 86400, 4)} d`;
-  return `${formatNumber(s / 31557600, 4)} yr`;
+  if (a < DAY) return `${formatNumber(s / 3600, 4)} h`;
+  if (a < YEAR) return `${formatNumber(s / DAY, 4)} d`;
+  return `${formatNumber(s / YEAR, 4)} yr`;
 }
 
 /** Simulation rate in simulated time per real second. */

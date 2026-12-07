@@ -2,9 +2,9 @@ import { CelestialBody, type BodyDefinition, type BodyType, radiusFromVolume } f
 import { cloneDefinition } from '../objects/BodyFactory';
 import { C_LIGHT, G as G_CONST } from './constants';
 import { addRadiationReaction, addSpinOrbitAccelerations, precessSpins, clockRate, computeAccelerations, computeRelativisticAccelerations, potentialAt, strainOnZAxis, type GwSource } from './GravityEngine';
-import { velocityVerletStep } from './Integrator';
+import { integrate, type IntegratorKind } from './Integrator';
 import { kerrRingdown, mergerRemnant } from './Kerr';
-import { CollisionSystem, DEFAULT_COLLISION_MODE, closestApproachSq, type CollisionMode, type FragmentationEvent, type MergeEvent } from './CollisionSystem';
+import { CollisionSystem, DEFAULT_COLLISION_MODE, closestApproachSq, type CollisionMode, type CollisionRecord, type FragmentationEvent, type MergeEvent } from './CollisionSystem';
 import { cloneVec, isFiniteVec, type Vec3 } from './vector';
 
 export interface Ringdown {
@@ -39,6 +39,15 @@ export interface SimulationParams {
   relativity: boolean;
   /** Gravitational radiation reaction (2.5PN): binaries lose energy to gravitational waves and spiral in. */
   gravitationalWaves: boolean;
+  /** Integration scheme (see Integrator.ts): second-order Velocity Verlet or fourth-order Yoshida. */
+  integrator: IntegratorKind;
+  /**
+   * Adaptive substepping accuracy η: each substep is at most η times the free-fall time
+   * √(r³/(G(m₁+m₂))) of the closest pair. Smaller is more accurate and slower.
+   */
+  substepEta: number;
+  /** Upper limit on substeps per step (rounded down to a power of two), so one step can never stall the app. */
+  maxSubsteps: number;
 }
 
 export const DEFAULT_PARAMS: SimulationParams = {
@@ -46,19 +55,33 @@ export const DEFAULT_PARAMS: SimulationParams = {
   dt: 600,
   softening: 0,
   collisionMode: DEFAULT_COLLISION_MODE,
-  restitution: 0.8,
+  restitution: 0.1,
   relativity: false,
   gravitationalWaves: false,
   adaptiveSubsteps: true,
+  integrator: 'verlet',
+  substepEta: 0.03,
+  maxSubsteps: 256,
 };
 
 /**
- * Accuracy target for adaptive substepping: each substep is at most η times the free-fall time
+ * Default accuracy target for adaptive substepping: each substep is at most η times the free-fall time
  * √(r³/(G(m₁+m₂))) of the closest pair (≈ 200 substeps per orbit at that separation).
  */
-export const SUBSTEP_ETA = 0.03;
-/** Upper limit on substeps per step (a power of two), so one step can never stall the app. */
-export const MAX_SUBSTEPS = 256;
+export const SUBSTEP_ETA = DEFAULT_PARAMS.substepEta;
+/** Default upper limit on substeps per step (a power of two). */
+export const MAX_SUBSTEPS = DEFAULT_PARAMS.maxSubsteps;
+/** Hard limits for the configurable substepping parameters. */
+export const SUBSTEP_LIMITS = { etaMin: 0.001, etaMax: 0.5, maxSubstepsMax: 4096 };
+/** Collision diagnostics keep the most recent records only. */
+export const COLLISION_LOG_SIZE = 200;
+
+/** Largest power of two ≤ n (at least 1). */
+function powerOfTwoFloor(n: number): number {
+  let k = 1;
+  while (k * 2 <= n) k *= 2;
+  return k;
+}
 
 /** A body that went into one wormhole mouth and came out of the other. */
 export interface TeleportEvent {
@@ -86,6 +109,10 @@ export interface BodyPatch {
   trailVisible?: boolean;
   /** Black holes: dimensionless spin vector χ (|χ| ≤ 0.998). */
   spin?: Vec3;
+  /** Other bodies: rotation angular velocity (rad/s). */
+  angularVelocity?: Vec3;
+  /** Bond albedo 0–1. */
+  albedo?: number;
 }
 
 /**
@@ -105,6 +132,10 @@ export class Simulation {
   onMerge: ((e: MergeEvent) => void) | null = null;
   /** A planetary collision that did not merge (hit-and-run, partial accretion, erosion, disruption). */
   onFragment: ((e: FragmentationEvent) => void) | null = null;
+  /** Every resolved contact (merge, capture, bounce, fragmentation, graze), with its diagnostics. */
+  onCollision: ((r: CollisionRecord) => void) | null = null;
+  /** The most recent contacts (at most COLLISION_LOG_SIZE), oldest first. */
+  collisionLog: CollisionRecord[] = [];
   onInstability: (() => void) | null = null;
   onTeleport: ((e: TeleportEvent) => void) | null = null;
 
@@ -184,6 +215,11 @@ export class Simulation {
     if (patch.color !== undefined) body.color = patch.color;
     if (patch.trailVisible !== undefined) body.trailVisible = patch.trailVisible;
     if (patch.spin && !isFiniteVec(patch.spin)) throw new Error('Invalid spin.');
+    if (patch.angularVelocity && !isFiniteVec(patch.angularVelocity)) throw new Error('Invalid angular velocity.');
+    if (patch.albedo !== undefined && !(patch.albedo >= 0 && patch.albedo <= 1)) throw new Error('Albedo must be between 0 and 1.');
+    if (patch.albedo !== undefined) body.albedo = patch.albedo;
+    if (patch.angularVelocity) body.angularVelocity = cloneVec(patch.angularVelocity);
+    if (body.isBlackHole || body.isWormhole) body.angularVelocity = { x: 0, y: 0, z: 0 };
     if (patch.mass !== undefined) body.mass = patch.mass;
     // spin only exists for black holes (a type change to anything else removes it)
     if (patch.spin || patch.type !== undefined) body.setSpin(patch.spin ?? body.spin);
@@ -203,6 +239,10 @@ export class Simulation {
       init.volume = body.volume;
       if (body.isBlackHole && body.spinMagnitude > 0) init.spin = cloneVec(body.spin);
       else delete init.spin;
+      const w = body.angularVelocity;
+      if (w.x !== 0 || w.y !== 0 || w.z !== 0) init.angularVelocity = cloneVec(w);
+      else delete init.angularVelocity;
+      init.albedo = body.albedo;
     }
     if (updateInitial) {
       if (patch.position) {
@@ -350,7 +390,9 @@ export class Simulation {
     const b = this.bodies;
     const n = b.length;
     const eps2 = this.params.softening ** 2;
-    const k2 = (dt * dt * this.params.G) / (SUBSTEP_ETA * SUBSTEP_ETA);
+    const eta = Math.min(SUBSTEP_LIMITS.etaMax, Math.max(SUBSTEP_LIMITS.etaMin, this.params.substepEta));
+    const maxK = powerOfTwoFloor(Math.min(SUBSTEP_LIMITS.maxSubstepsMax, Math.max(1, this.params.maxSubsteps)));
+    const k2 = (dt * dt * this.params.G) / (eta * eta);
     let need = 0; // max over pairs of (Δt / (η τ))²
     for (let i = 0; i < n; i++) {
       const bi = b[i];
@@ -366,13 +408,13 @@ export class Simulation {
         const t = v2 > 0 ? Math.min(dt, Math.max(0, -(rx * vx + ry * vy + rz * vz) / v2)) : 0;
         const cx = rx + vx * t, cy = ry + vy * t, cz = rz + vz * t;
         const r2 = cx * cx + cy * cy + cz * cz + eps2;
-        if (!(r2 > 0)) return MAX_SUBSTEPS;
+        if (!(r2 > 0)) return maxK;
         const q = (k2 * M) / (r2 * Math.sqrt(r2));
         if (q > need) need = q;
       }
     }
     let k = 1;
-    while (k < MAX_SUBSTEPS && k * k < need) k *= 2;
+    while (k < maxK && k * k < need) k *= 2;
     return k;
   }
 
@@ -448,7 +490,7 @@ export class Simulation {
       bk[k + 3] = b.velocity.x; bk[k + 4] = b.velocity.y; bk[k + 5] = b.velocity.z;
       bk[k + 6] = b.acceleration.x; bk[k + 7] = b.acceleration.y; bk[k + 8] = b.acceleration.z;
     }
-    velocityVerletStep(bodies, h, (bs) => this.computeAcc(bs), velocityDependent);
+    integrate(this.params.integrator, bodies, h, (bs) => this.computeAcc(bs), velocityDependent);
 
     let finite = true;
     for (let i = 0; i < n && finite; i++) {
@@ -471,9 +513,22 @@ export class Simulation {
     }
 
     if (this.params.relativity) precessSpins(bodies, this.params.G, C_LIGHT, this.params.softening, h);
+    // rotation (constant ω between collisions: no torques are modelled)
+    for (let i = 0; i < n; i++) {
+      const b = bodies[i], w = b.angularVelocity;
+      if (w.x === 0 && w.y === 0 && w.z === 0) continue;
+      b.rotationPhase = (b.rotationPhase + Math.hypot(w.x, w.y, w.z) * h) % (2 * Math.PI);
+    }
+    const t0 = this.time;
     this.time += h;
 
     const res = this.collisions.process(this.bodies, this.params.collisionMode, this.params.restitution, h, this.params.relativity ? { G: this.params.G, c: C_LIGHT } : undefined);
+    for (const r of res.records) {
+      r.time = t0 + r.stepFraction * h;
+      this.collisionLog.push(r);
+      this.onCollision?.(r);
+    }
+    if (this.collisionLog.length > COLLISION_LOG_SIZE) this.collisionLog.splice(0, this.collisionLog.length - COLLISION_LOG_SIZE);
     if (res.merges.length > 0 || res.fragmentations.length > 0) {
       this.bodies = res.bodies;
       if (this.params.gravitationalWaves) for (const m of res.merges) this.blackHoleMerger(m);

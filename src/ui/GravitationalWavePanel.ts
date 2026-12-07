@@ -1,11 +1,10 @@
+import { SUN_LUMINOSITY, SUN_MASS } from '../physics/constants';
 import { h, setText } from './dom';
 import { formatNumber } from './format';
 
 /** Observer distance used for the strain readout: 100 megaparsecs. */
 export const GW_OBSERVER_DISTANCE = 100 * 3.0857e22;
 const C2 = 299792458 ** 2;
-const SUN_MASS = 1.989e30;
-const SUN_LUMINOSITY = 3.828e26;
 const CAPACITY = 900;
 
 export interface GwReadout {

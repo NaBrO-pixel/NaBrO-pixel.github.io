@@ -83,7 +83,15 @@ function bodyDef(v: unknown, path: string): BodyDefinition {
     trailVisible: o.trailVisible === undefined ? true : bool(o.trailVisible, `${path}.trailVisible`),
     ...(type === 'wormhole' && o.linkId !== undefined ? { linkId: linkIdOf(o.linkId, `${path}.linkId`) } : {}),
     ...(type === 'blackhole' && o.spin !== undefined ? { spin: spinOf(o.spin, `${path}.spin`) } : {}),
+    ...(type !== 'blackhole' && type !== 'wormhole' && o.angularVelocity !== undefined ? { angularVelocity: vec(o.angularVelocity, `${path}.angularVelocity`) } : {}),
+    ...(o.albedo !== undefined ? { albedo: albedoOf(o.albedo, `${path}.albedo`) } : {}),
   };
+}
+
+function albedoOf(v: unknown, path: string): number {
+  const a = num(v, path, { nonNegative: true });
+  if (a > 1) fail(path, 'must be between 0 and 1');
+  return a;
 }
 
 /** Black-hole spin vector χ: a Kerr black hole needs |χ| ≤ 1 (beyond that there would be no horizon). */

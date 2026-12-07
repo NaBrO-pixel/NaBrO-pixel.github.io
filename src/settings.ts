@@ -1,4 +1,5 @@
 import { DEFAULT_COLLISION_MODE, type CollisionMode } from './physics/CollisionSystem';
+import { DAY, YEAR } from './physics/constants';
 
 export type VectorScaleMode = 'auto' | 'fixed';
 
@@ -61,7 +62,7 @@ export const DEFAULT_SETTINGS: Settings = {
   restitution: 0.8,
   relativity: true,
   gravitationalWaves: false,
-  timeRate: 86400,
+  timeRate: DAY,
   speedMultiplier: 1,
   showGrid: true,
   showAxes: true,
@@ -92,8 +93,8 @@ export const TIME_RATE_PRESETS: { label: string; value: number }[] = [
   { label: '1 second / s (real time)', value: 1 },
   { label: '1 minute / s', value: 60 },
   { label: '1 hour / s', value: 3600 },
-  { label: '1 day / s', value: 86400 },
+  { label: '1 day / s', value: DAY },
   { label: '1 week / s', value: 604800 },
   { label: '30 days / s', value: 2592000 },
-  { label: '1 year / s', value: 31557600 },
+  { label: '1 year / s', value: YEAR },
 ];

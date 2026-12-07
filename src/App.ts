@@ -10,7 +10,7 @@ import type { ViewPreset } from './rendering/CameraController';
 import { PlacementController } from './rendering/PlacementController';
 import { SceneManager } from './rendering/SceneManager';
 import type { Lens } from './rendering/LensingPass';
-import { C_LIGHT, G } from './physics/constants';
+import { C_LIGHT, G, SUN_MASS } from './physics/constants';
 import { TrajectoryRenderer } from './rendering/TrajectoryRenderer';
 import { VectorRenderer, VECTOR_COLORS } from './rendering/VectorRenderer';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
@@ -85,7 +85,7 @@ export class App {
       if (this.followId === a.id || this.followId === b.id) this.followId = e.created.id;
       const chi = e.created.spinMagnitude;
       const lost = e.radiatedMass
-        ? `; ${formatNumber(e.radiatedMass / 1.989e30, 3)} M☉ radiated as gravitational waves, remnant spin χ = ${formatNumber(chi, 3)}`
+        ? `; ${formatNumber(e.radiatedMass / SUN_MASS, 3)} M☉ radiated as gravitational waves, remnant spin χ = ${formatNumber(chi, 3)}`
         : e.created.isBlackHole && chi > 0.001 ? `; spin χ = ${formatNumber(chi, 3)}` : '';
       // planetary impacts: the outcome came from the impact scaling laws
       const as = e.assessment;

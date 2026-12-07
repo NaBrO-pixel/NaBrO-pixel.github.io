@@ -5,6 +5,8 @@ export interface StatBody {
   position: Vec3;
   velocity: Vec3;
   acceleration?: Vec3;
+  /** Spin angular momentum (kg m²/s), included in the total angular momentum. */
+  spinAngularMomentum?: Vec3;
 }
 
 export interface SystemStatistics {
@@ -22,7 +24,7 @@ export interface SystemStatistics {
   momentumMagnitude: number;
   /** Sum of |m v| over all bodies: the natural scale against which momentum drift is judged. */
   momentumScale: number;
-  /** kg m^2/s, about the origin */
+  /** kg m^2/s, about the origin: orbital Σ m r × v plus the bodies' spins */
   angularMomentum: Vec3;
   angularMomentumMagnitude: number;
   /** m */
@@ -62,6 +64,12 @@ export function computeStatistics(bodies: readonly StatBody[], G: number, soften
     lx += m * (p.y * v.z - p.z * v.y);
     ly += m * (p.z * v.x - p.x * v.z);
     lz += m * (p.x * v.y - p.y * v.x);
+    const s = b.spinAngularMomentum;
+    if (s) {
+      lx += s.x;
+      ly += s.y;
+      lz += s.z;
+    }
     cx += m * p.x;
     cy += m * p.y;
     cz += m * p.z;
