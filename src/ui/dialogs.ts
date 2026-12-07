@@ -1,4 +1,4 @@
-import { COLLISION_MODES, COLLISION_MODE_LABELS } from '../physics/CollisionSystem';
+import { COLLISION_MODES, COLLISION_MODE_HINT, COLLISION_MODE_LABELS } from '../physics/CollisionSystem';
 import { G } from '../physics/constants';
 import { TIME_RATE_PRESETS, type Settings } from '../settings';
 import { h } from './dom';
@@ -44,6 +44,7 @@ export async function openSettingsDialog(current: Settings): Promise<Settings | 
     h('h4', {}, 'Physics'),
     h('div', { class: 'row-2' }, dt.el, soft.el),
     h('div', { class: 'row-2' }, h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Collision mode'), mode), rest.el),
+    h('p', { class: 'hint' }, `${COLLISION_MODE_HINT} The coefficient of restitution only applies to Bounce.`),
     h('p', { class: 'hint' }, `G = ${formatNumber(G, 6)} m³ kg⁻¹ s⁻² (fixed). Smaller Δt is more accurate but slower. Softening ε replaces r² with r² + ε² in the force law (0 = exact Newtonian).`),
     h('p', { class: 'check' }, h('span', {}, h('strong', {}, 'Relativity: always on'), ' — general-relativity corrections (1PN, plus 1.5PN spin–orbit for spinning black holes) and proper-time clocks')),
     h('p', { class: 'hint' }, 'Every run includes the velocity-dependent 1PN term that makes orbits precess (Mercury: 43″ per century; much faster near black holes) and tracks each body’s own clock, slowed by speed and gravity. Spinning (Kerr) black holes drag orbits round their spin axis (Lense–Thirring) and their spins precess. Light passing black holes is bent along exact Schwarzschild light paths (View → Gravitational lensing). Not included in the motion: spin–spin forces, higher orders. Newtonian energy is therefore not exactly conserved.'),

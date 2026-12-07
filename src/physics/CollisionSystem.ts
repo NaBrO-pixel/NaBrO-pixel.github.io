@@ -1,22 +1,46 @@
 import { CelestialBody } from '../objects/CelestialBody';
 import { createId } from '../objects/BodyFactory';
 import { C_LIGHT, G } from './constants';
+import { assessCollision, type CollisionAssessment, type CollisionOutcome } from './CollisionOutcomes';
 import { clampSpinVec, plungeRadius } from './Kerr';
 import type { Vec3 } from './vector';
 
 export type CollisionMode = 'pass' | 'merge' | 'bounce';
-export const COLLISION_MODES: CollisionMode[] = ['pass', 'merge', 'bounce'];
+/** Merge first: it is the default and the physically realistic mode. */
+export const COLLISION_MODES: CollisionMode[] = ['merge', 'bounce', 'pass'];
+export const DEFAULT_COLLISION_MODE: CollisionMode = 'merge';
 export const COLLISION_MODE_LABELS: Record<CollisionMode, string> = {
-  pass: 'Pass through',
-  merge: 'Merge',
-  bounce: 'Bounce',
+  merge: 'Merge (realistic, default)',
+  bounce: 'Bounce (simplified, experimental)',
+  pass: 'Pass through (experimental)',
 };
+export const COLLISION_MODE_HINT =
+  'Merge: bodies that touch combine into one, conserving mass, momentum, volume and the centre of mass; the likely real outcome (merger, partial accretion, hit-and-run, erosion or disruption) is assessed with published impact scaling laws and reported. ' +
+  'Bounce is a simplified experimental mode: rigid spheres exchange an impulse set by the restitution, which planets and stars do not do. ' +
+  'Pass through is experimental: bodies overlap freely. Black holes swallow what reaches them in every mode.';
+
+/**
+ * Resolves a collision of two bodies into the body that replaces them. Every outcome is currently
+ * resolved as a complete merger (perfect accretion): partial accretion, hit-and-run, erosion and
+ * disruption produce fragments whose masses and velocities are only partly constrained by the scaling
+ * laws, and are not invented here. A physically calibrated resolver for an outcome can be registered
+ * in RESOLVERS without changing the collision detection.
+ */
+export type CollisionResolver = (a: CelestialBody, b: CelestialBody, assessment: CollisionAssessment) => CelestialBody;
+const completeMerger: CollisionResolver = (a, b) => mergeBodies(a, b);
+export const RESOLVERS: Partial<Record<CollisionOutcome, CollisionResolver>> = {};
+/** How a collision with this predicted outcome is resolved in the simulation. */
+export function resolutionFor(outcome: CollisionOutcome): 'complete-merger' | 'custom' {
+  return RESOLVERS[outcome] ? 'custom' : 'complete-merger';
+}
 
 export interface MergeEvent {
   removed: [CelestialBody, CelestialBody];
   created: CelestialBody;
   /** Black-hole mergers with gravitational waves on: mass-energy radiated (kg, E/c²) over the whole coalescence. */
   radiatedMass?: number;
+  /** Physically predicted outcome of the impact (CollisionOutcomes), from the state at contact. */
+  assessment?: CollisionAssessment;
 }
 
 export interface CollisionResult {
@@ -322,7 +346,9 @@ export class CollisionSystem {
       const pa = at(sa, t), pb = at(sb, t);
       let changedIdx: number[];
       if (a.isBlackHole || b.isBlackHole || mode === 'merge') {
-        const merged = mergeBodies(a, b);
+        // assess the impact at the moment of contact, then resolve it (a complete merger by default)
+        const assessment = assessCollision(a, b, { x: pb.x - pa.x, y: pb.y - pa.y, z: pb.z - pa.z }, { x: b.velocity.x - a.velocity.x, y: b.velocity.y - a.velocity.y, z: b.velocity.z - a.velocity.z }, G);
+        const merged = (RESOLVERS[assessment.outcome] ?? completeMerger)(a, b, assessment);
         // continue the step on the centre-of-mass path (straight, since momentum is conserved)
         const wa = a.mass / (a.mass + b.mass), wb = 1 - wa;
         merged.prevPosition = {
@@ -333,7 +359,7 @@ export class CollisionSystem {
         removed.add(a);
         removed.add(b);
         created.push(merged);
-        result.merges.push({ removed: [a, b], created: merged });
+        result.merges.push({ removed: [a, b], created: merged, assessment });
         result.changed = true;
         sa.alive = false;
         sb.alive = false;

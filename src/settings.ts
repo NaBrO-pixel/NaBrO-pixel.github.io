@@ -1,4 +1,4 @@
-import type { CollisionMode } from './physics/CollisionSystem';
+import { DEFAULT_COLLISION_MODE, type CollisionMode } from './physics/CollisionSystem';
 
 export type VectorScaleMode = 'auto' | 'fixed';
 
@@ -57,7 +57,7 @@ const COARSE_POINTER = typeof matchMedia !== 'undefined' && matchMedia('(pointer
 export const DEFAULT_SETTINGS: Settings = {
   timestep: 600,
   softening: 0,
-  collisionMode: 'merge',
+  collisionMode: DEFAULT_COLLISION_MODE, // saves without a collision mode also get this
   restitution: 0.8,
   relativity: true,
   gravitationalWaves: false,

@@ -4,7 +4,7 @@ import { C_LIGHT, G as G_CONST } from './constants';
 import { addRadiationReaction, addSpinOrbitAccelerations, precessSpins, clockRate, computeAccelerations, computeRelativisticAccelerations, potentialAt, strainOnZAxis, type GwSource } from './GravityEngine';
 import { velocityVerletStep } from './Integrator';
 import { kerrRingdown, mergerRemnant } from './Kerr';
-import { CollisionSystem, closestApproachSq, type CollisionMode, type MergeEvent } from './CollisionSystem';
+import { CollisionSystem, DEFAULT_COLLISION_MODE, closestApproachSq, type CollisionMode, type MergeEvent } from './CollisionSystem';
 import { cloneVec, isFiniteVec, type Vec3 } from './vector';
 
 export interface Ringdown {
@@ -45,7 +45,7 @@ export const DEFAULT_PARAMS: SimulationParams = {
   G: G_CONST,
   dt: 600,
   softening: 0,
-  collisionMode: 'merge',
+  collisionMode: DEFAULT_COLLISION_MODE,
   restitution: 0.8,
   relativity: false,
   gravitationalWaves: false,

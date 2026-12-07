@@ -1,3 +1,4 @@
+import { COLLISION_OUTCOME_LABELS } from './physics/CollisionOutcomes';
 import * as THREE from 'three';
 import { createId } from './objects/BodyFactory';
 import type { BodyDefinition } from './objects/CelestialBody';
@@ -86,7 +87,14 @@ export class App {
       const lost = e.radiatedMass
         ? `; ${formatNumber(e.radiatedMass / 1.989e30, 3)} M☉ radiated as gravitational waves, remnant spin χ = ${formatNumber(chi, 3)}`
         : e.created.isBlackHole && chi > 0.001 ? `; spin χ = ${formatNumber(chi, 3)}` : '';
-      toast(`${a.name} and ${b.name} merged (mass ${formatNumber(e.created.mass, 4)} kg${lost}).`, 'info', lost ? 5000 : 3500);
+      // planetary impacts: report the physically predicted outcome (it is resolved as a merger)
+      const as = e.assessment;
+      const predicted = as && as.model === 'leinhardt-stewart-2012'
+        ? as.outcome === 'merger'
+          ? ` Impact at ${formatNumber(as.impactSpeed / 1000, 3)} km/s (${formatNumber(as.impactSpeed / as.escapeSpeed, 2)} × escape speed): a real collision would also merge.`
+          : ` Impact at ${formatNumber(as.impactSpeed / 1000, 3)} km/s, b = ${formatNumber(as.impactParameter, 2)}: a real collision would more likely be ${COLLISION_OUTCOME_LABELS[as.outcome]} (largest remnant ≈ ${formatNumber((100 * as.largestRemnantMass) / as.totalMass, 3)} % of the mass); fragmentation is not simulated, so it was resolved as a complete merger.`
+        : '';
+      toast(`${a.name} and ${b.name} merged (mass ${formatNumber(e.created.mass, 4)} kg${lost}).${predicted}`, 'info', lost || (as && as.outcome !== 'merger') ? 7000 : 3500);
       this.stats.resetReference();
       this.changed = true;
     };

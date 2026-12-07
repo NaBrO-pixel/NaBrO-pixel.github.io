@@ -19,12 +19,28 @@ paid services.
   G = 6.67430 × 10⁻¹¹ m³ kg⁻¹ s⁻². Every body pulls on every other body; there is no fixed central star.
 - **Velocity Verlet** integration with a **fixed timestep and accumulator**, so results do not depend on the frame rate.
 - Configurable timestep Δt and softening length ε. Non-finite values are detected: the bad step is undone and the simulation pauses.
-- Collision modes **Pass through**, **Merge** (conserves mass, volume, momentum and centre of mass) and
-  **Bounce** (impulse with configurable restitution). Collisions use the true physical radii (never the enlarged
+- Collisions default to **Merge**, the realistic mode for planets and stars: two bodies that touch become one body
+  (the heavier one's name, type and colour; a black hole always survives), conserving mass, volume, linear momentum and
+  the centre of mass, and its gravity is recomputed in the same step. **Bounce** (impulse with configurable
+  restitution) is a simplified experimental mode, since planets and stars do not bounce like rigid spheres, and
+  **Pass through** an experimental option; saves that do not name a mode get Merge. Collisions use the true physical radii (never the enlarged
   on-screen size) and are **continuous**: the exact moment of first contact along each body's path through the step is
   found, so fast or small bodies cannot pass through each other between steps. Contacts within one step are resolved
   in time order (chains such as A hits B hits C work), a bounce happens at the contact point along the line of centres
   and the bodies continue from there without overlapping, and each contact is handled once.
+- **Collision outcomes**: each planetary impact is assessed at the moment of contact (impact speed, impact parameter
+  b = sin θ) with published scaling laws from impact simulations: the merging criterion of Kokubo & Genda (2010),
+  v_cr/v_esc = 2.43ΓΘ^{5/2} − 0.0408Γ + 1.86Θ^{5/2} + 1.08 (Γ = (M_t − M_p)/M_tot, Θ = 1 − b), and the outcome regimes
+  and largest-remnant law of Leinhardt & Stewart (2012): specific impact energy Q_R = ½μV²/M_tot against the
+  catastrophic-disruption threshold Q*'_RD (corrected for mass ratio and, through the interacting mass, impact angle),
+  M_lr/M_tot = 1 − Q_R/(2Q*'_RD) and a power law beyond 1.8 Q*'_RD. The outcome is one of complete merger (accretion),
+  partial accretion, hit-and-run (grazing, b > R_t/(R_t + R_p)), erosion, catastrophic or super-catastrophic disruption,
+  with the predicted largest remnant; the merge message reports it. A Mars-mass body hitting the proto-Earth at the
+  escape speed at 45° (the Moon-forming impact) is a merger; the same at 3 v_esc is hit-and-run. Every outcome is
+  currently **resolved** as a complete merger: the scaling laws give the largest remnant but not the full set of
+  fragments, so ORBIT does not invent debris. Resolvers for the other outcomes can be registered
+  (`RESOLVERS` in `CollisionSystem.ts`) without changing collision detection. Stars and black holes are not assessed
+  with the planetary laws (they merge).
 - **Adaptive substepping**: when two bodies come so close that Δt is no longer small compared with their free-fall time
   √(r³/(G(m₁+m₂))) (close encounters, plunges), the step is split into 2, 4, … up to 256 equal substeps so that each is at
   most 3 % of it. Well-resolved systems (all the examples in normal running) use one substep, so they are unchanged.
@@ -162,6 +178,7 @@ npm run test       # Vitest physics/unit tests
 | `GravityEngine.test.ts` | G, a = Gm/r², 3D components, Newton's third law, softening, coincident bodies |
 | `Integrator.test.ts` | Verlet stages, two-body attraction (TEST 3), circular (TEST 4), elliptical (TEST 5) and inclined (TEST 6) orbits, three-body (TEST 7), conservation (TEST 11), time reversibility, frame-rate independence, STEP, pause/resume (TEST 8), reset (TEST 9), instability handling |
 | `CollisionSystem.test.ts` | Pass-through, merge, bounce, restitution, no repeated processing, in-simulation merge and bounce (TEST 13) |
+| `CollisionOutcomes.test.ts` | Merge by default (settings, engine, saves without a mode); similar planets, small planet into a giant, two stars, a 2000 km/s collision crossing 15 diameters per step, an off-centre (grazing) impact, a three-body merger sequence: mass, volume, momentum and centre of mass conserved, originals removed, gravity recomputed at once, deterministic; Kokubo–Genda merging speed, LS12 disruption threshold and largest remnant, the Moon-forming impact, regime sequence with impact speed and angle |
 | `ContinuousCollision.test.ts` | Bodies crossing within one step (merge, bounce, pass), exact off-axis 3D elastic bounce with no overlap, misses vs hits in every direction, 3000 km/s and 1 mm/s collisions, Newton's cradle and double merge within one step, single bounce event, momentum with gravity, black-hole capture in every mode, physical (not on-screen) radius, determinism, close-flyby energy with and without substepping, one substep for normal systems, render interpolation |
 | `Statistics.test.ts` | Energies, momentum, angular momentum, centre of mass, softened potential |
 | `BodyFactory.test.ts` | Scientific-notation parsing, density/radius, body at (1e8, 0, 0) (TEST 2), validation |
@@ -235,6 +252,11 @@ tests/                    Vitest unit tests
   close encounters). After a bounce a body moves on in a straight line for the rest of that step, without gravity.
   A body goes through at most one wormhole mouth per step. Bodies left resting in contact by inelastic bounces are
   kept apart but do not model friction or rolling.
+- **Collision outcomes** other than a merger (partial accretion, hit-and-run, erosion, disruption) are predicted and
+  reported but resolved as complete mergers: no fragments, no escaping projectile. The scaling laws were fitted to
+  rocky and icy bodies (c* = 1.9, μ̄ = 0.36, bulk density ρ₁ = 1000 kg/m³) and carry their own uncertainty (the
+  fits scatter by tens of per cent). A merger keeps the orbital angular momentum of the impact only for black holes
+  (as spin); a merged planet or star has no spin, so that angular momentum is lost.
 - **Adaptive substepping** changes the step size during an encounter, which gives up Velocity Verlet's exact time
   symmetry for that step: energy errors there are small (≈ 10⁻⁵ of the encounter energy at η = 3 %) but no longer
   strictly bounded. Substeps are capped at 256 per step, so a near-collision of point masses (zero softening) can still
